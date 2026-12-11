@@ -102,13 +102,24 @@ $25/month for up to 5 seats ($5/seat — cheaper per-seat than an individual Pro
 
 ## Template Library
 
-33 expert-crafted prompt templates on top of the 3 free ones — each built the same way (a role, a prioritized checklist, "cite the exact file and line," no theoretical padding) and covering real, recurring dev work: migration & modernization (framework migrations, dependency upgrades, state management, CSS), review & quality (senior-engineer-style review, DB migration safety, performance, dead code), compliance & accessibility (WCAG, license compliance, PII, i18n), onboarding & docs (PR descriptions, changelogs, API docs), infrastructure & DevOps (CI/CD, Dockerfiles, IaC), team & process, framework specialists (React, SQL, Python typing, GraphQL), release & ops, and testing deep-dives.
+35 expert-crafted prompt templates on top of the 3 free ones — each built the same way (a role, a prioritized checklist, "cite the exact file and line," no theoretical padding) and covering real, recurring dev work: migration & modernization (framework migrations, dependency upgrades, state management, CSS), review & quality (senior-engineer-style review, DB migration safety, performance, dead code), security (pentest readiness), compliance & accessibility (WCAG, license compliance, PII, i18n), onboarding & docs (PR descriptions, changelogs, API docs), infrastructure & DevOps (CI/CD, Dockerfiles, IaC), team & process, framework specialists (React, SQL, Python typing, GraphQL), release & ops, and testing deep-dives.
 
 **Every template is free for your first 7 days** — the whole library unlocks automatically, no key and no card, and locks again after day 7 (the 3 free templates always stay free).
 
 **Included free** if you're on Pro, Enterprise, or Team — no separate purchase. Otherwise it's a low-cost standalone subscription, cheaper than a full Pro upgrade, for anyone who wants the template library without everything else Pro includes. Browse the whole catalog (locked items are visible, not hidden) from the 📚 icon in the chat panel's top bar, the "Browse prompt templates" welcome-screen prompt, or **Freebird: Use Prompt Template** in the command palette. Already have a key? **Freebird: Activate Template Library License**.
 
 ---
+
+### Pentest Readiness Planner — prepare for a pentest the way big companies do, without the big-company budget
+
+Breaches at large companies keep making the news, and smaller teams handle customer data too. A professional penetration test costs thousands, so most startups and small agencies either skip it or pay for testers to find the obvious holes. The **Pentest Readiness Planner** template gets you ready first:
+
+- **Maps your attack surface** — every route, API endpoint, webhook, upload, and sign-in/sign-up/reset flow, cited to the file, with who can reach each one.
+- **Builds a prioritised test plan** aligned to OWASP WSTG/ASVS: broken access control (can user A read user B's records?), auth and sessions, injection, SSRF, webhook signatures, rate limits, and business-logic abuse like coupon reuse or skipped payment steps.
+- **Confirms the top risks** with harmless requests against **your own localhost or staging build only** — never production, never third-party hosts, nothing destructive.
+- **Fixes what it finds**, with a regression test for each, and writes a `pentest-scope.md` handover pack for your external tester or a client's security questionnaire.
+
+It complements the free Security Auditor (a code review for vulnerabilities): this one plans and runs the test itself.
 
 ## What Freebird Replaces
 
@@ -181,7 +192,7 @@ After an Agent-mode edit, Freebird flags specific places elsewhere in your codeb
 ### Run Specialized Agents on Your Codebase
 Map architecture, audit security, generate tests — all multi-file, all reversible. Or go freeform with BYOK + our managed backends.
 
-Run **Freebird: Use Prompt Template** to start from a ready-made prompt — populates the chat input for you to edit before sending, rather than firing immediately. These are deliberately thorough (each is instructed to read broadly across your codebase — up to 15 tool calls in a turn) rather than fast, so expect a couple of minutes on a real project, not a quick chat-style reply. Three are free forever; 33 more (migrations, deeper reviews, compliance/accessibility, release automation, framework specialists, and more) are the [Template Library](#template-library) — included with Pro/Enterprise/Team, or its own standalone subscription.
+Run **Freebird: Use Prompt Template** to start from a ready-made prompt — populates the chat input for you to edit before sending, rather than firing immediately. These are deliberately thorough (each is instructed to read broadly across your codebase — up to 15 tool calls in a turn) rather than fast, so expect a couple of minutes on a real project, not a quick chat-style reply. Three are free forever; 35 more (migrations, pentest readiness, deeper reviews, compliance/accessibility, release automation, framework specialists, and more) are the [Template Library](#template-library) — included with Pro/Enterprise/Team, or its own standalone subscription.
 
 **Codebase Cartographer** — architecture overview, key abstractions and how data flows end to end, conventions worth knowing, real technical debt (not stylistic nitpicks), and a Mermaid.js dependency diagram. Pairs especially well with a large-context model like Kimi K3 on an unfamiliar codebase.
 
