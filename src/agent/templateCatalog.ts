@@ -60,6 +60,8 @@ const OFFLINE_MANIFEST: Omit<CatalogEntry, 'prompt'>[] = [
     { id: 'dockerfile-optimizer', label: 'Dockerfile Optimizer', description: 'Reviews Dockerfiles for image bloat, running-as-root, and missed multi-stage build opportunities', group: 'infra', locked: true },
     { id: 'iac-reviewer', label: 'Infrastructure-as-Code Reviewer', description: 'Checks Terraform/CloudFormation/Pulumi configs for common misconfigurations (open security groups, unencrypted storage)', group: 'infra', locked: true },
 
+    { id: 'pentest-readiness-planner', label: 'Pentest Readiness Planner', description: 'Maps your app\'s attack surface, builds an OWASP-aligned pentest plan, and checks the riskiest areas against your own local or staging build before an external test', group: 'security', locked: true },
+
     { id: 'code-ownership-mapper', label: 'Code Ownership Mapper', description: 'Uses git history to show who has real context on which parts of the codebase, useful for review routing', group: 'team', locked: true },
     { id: 'technical-debt-prioritizer', label: 'Technical Debt Prioritizer', description: 'A focused, prioritized backlog of technical debt with rough effort/impact per item', group: 'team', locked: true },
     { id: 'env-variable-auditor', label: 'Environment Variable Auditor', description: 'Finds env vars referenced in code but missing from .env.example, or vice versa', group: 'team', locked: true },
