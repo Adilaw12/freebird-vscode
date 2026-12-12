@@ -464,6 +464,53 @@ export const TEMPLATE_CATALOG = [
             "attacker or a mistake could actually do), and suggest a specific fix."
     },
 
+    // ── Security ─────────────────────────────────────────────────────────────
+    {
+        id: 'pentest-readiness-planner',
+        label: 'Pentest Readiness Planner',
+        description: 'Maps your app\'s attack surface, builds an OWASP-aligned pentest plan, and checks the riskiest areas against your own local or staging build before an external test',
+        group: 'security',
+        tier: 'paid',
+        prompt:
+            "Act as a penetration tester preparing an authorized test of this application — the codebase open " +
+            "in this workspace, which I own or am authorized to test. Your job is to get me ready for a real " +
+            "pentest (internal or by an external firm): know the attack surface, test the riskiest paths " +
+            "first, and fix what can be fixed before the tester arrives.\n\n" +
+            "Scope rules (follow these strictly):\n" +
+            "- Only test targets running on localhost or a staging/test URL I give you. Never send requests to " +
+            "production or to any host I haven't named, and never to third-party services the app calls.\n" +
+            "- Keep checks non-destructive: no deleting data, no load or denial-of-service testing, no brute " +
+            "forcing real accounts. Use test accounts and seed data.\n" +
+            "- Ask me for the target URL and test credentials before running anything against a live instance. " +
+            "If I don't give one, stay with static analysis.\n\n" +
+            "Work in this order:\n" +
+            "1. Attack surface map — read the code and list every entry point: HTTP routes and API endpoints " +
+            "(method, path, auth required or not), webhooks, file uploads, background jobs that take external " +
+            "input, auth/session flows (sign-up, sign-in, password reset, OAuth callbacks, magic links), admin " +
+            "areas, and outbound calls that take user-controlled URLs. Cite the file for each. Draw it with " +
+            "create_diagram if that makes the trust boundaries clearer.\n" +
+            "2. Threat model — for each entry point, note who can reach it (anonymous, signed-in user, admin, " +
+            "another tenant/school/team) and what it touches (personal data, payments, other users' records).\n" +
+            "3. Test plan — a prioritized checklist mapped to OWASP WSTG/ASVS categories: broken access control " +
+            "and IDOR (can user A read or change user B's records by changing an ID?), authentication and " +
+            "session handling, injection, SSRF, file upload handling, webhook signature verification, rate " +
+            "limiting on auth and expensive endpoints, CORS and security headers, secrets exposure, and " +
+            "business-logic abuse (e.g. reusing a coupon, skipping a payment step, exceeding a quota).\n" +
+            "4. Verify the top risks — for the highest-priority items, confirm them with static evidence " +
+            "(the exact code path) and, if I've given a local/staging target, a minimal harmless request " +
+            "(e.g. curl with a test account's token against another test account's record). Report what you " +
+            "observed, not what you expect.\n" +
+            "5. Fix — for confirmed issues, propose a specific fix that closes the hole without changing " +
+            "intended behavior, and a regression test that would catch it coming back.\n" +
+            "6. Tester handover pack — a short markdown file (pentest-scope.md) with: the in-scope URLs and " +
+            "roles, the endpoint inventory, known issues already fixed, areas you'd want the tester to focus " +
+            "on, and anything explicitly out of scope.\n\n" +
+            "Rate severity by real exploitability in this app (who can reach it and what they gain), not " +
+            "worst case. Don't pad the list with theoretical findings — fewer confirmed issues beat a long " +
+            "speculative list. This complements the free Security Auditor template (a code review for " +
+            "vulnerabilities); this one is about planning and running the test itself."
+    },
+
     // ── Team & Process ────────────────────────────────────────────────────────
     {
         id: 'code-ownership-mapper',
