@@ -8,6 +8,8 @@ import { buildFileContext } from '../chat/contextBuilder';
 import { readProjectMemory, MEMORY_RELATIVE_PATH } from './memory';
 import { readProjectRules, RULES_RELATIVE_PATH } from './rules';
 import { trackEvent } from '../telemetry';
+import { scanToolBlocks } from './toolBlocks';
+import { RunAudit } from './runAudit';
 
 const MAX_ITERATIONS = 15;
 
@@ -84,9 +86,11 @@ function truncatedToolMessage(): string {
     );
 }
 
-/** Number of ```tool fences opened in a reply (closed or not) — compared with what parsed to spot a cut-off call. */
-function openedToolBlocks(text: string): number {
-    return (text.match(/```tool\b/g) ?? []).length;
+function malformedToolMessage(): string {
+    return (
+        `Your last tool call was not valid JSON, so nothing was executed. Send the same call again as one JSON object: ` +
+        `escape double quotes inside strings as \\" and line breaks as \\n. Do not apologise or restate the plan.`
+    );
 }
 
 function isAbort(err: any): boolean {
@@ -152,6 +156,7 @@ async function runNativeToolLoop(opts: AgentRunOptions, turnId: string): Promise
 
     const nativeMax = opts.maxIterations ?? MAX_ITERATIONS;
     let nativeEnded = false;
+    const audit = new RunAudit();
     for (let i = 0; i < nativeMax; i++) {
         if (opts.signal?.aborted) { nativeEnded = true; break; }
         onEvent({ type: 'iteration-start' });
@@ -173,7 +178,25 @@ async function runNativeToolLoop(opts: AgentRunOptions, turnId: string): Promise
         onEvent({ type: 'response-complete', rawText: result.text });
         newHistory.push({ role: 'assistant', content: result.text });
 
-        if (result.toolCalls.length === 0) { nativeEnded = true; break; }
+        if (result.toolCalls.length === 0) {
+            const followUp = i < nativeMax - 1 ? audit.followUp() : undefined;
+            if (followUp) {
+                trackEvent('agent_finish_check');
+                richMessages.push({ role: 'assistant', content: result.text || 'Done.' }, { role: 'user', content: followUp });
+                newHistory.push({ role: 'user', content: followUp, fromTool: true });
+                onEvent({ type: 'status', text: 'Checking that the work was really done…' });
+                continue;
+            }
+            const warning = audit.warning();
+            if (warning) {
+                trackEvent('agent_finish_unverified');
+                onEvent({ type: 'iteration-start' });
+                onEvent({ type: 'text-chunk', text: warning });
+                onEvent({ type: 'response-complete', rawText: warning });
+            }
+            nativeEnded = true;
+            break;
+        }
 
         // Add assistant message with tool calls to rich history
         richMessages.push({
@@ -190,6 +213,7 @@ async function runNativeToolLoop(opts: AgentRunOptions, turnId: string): Promise
             const id = `${tc.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
             onEvent({ type: 'tool-start', id, tool: internalTool });
             const toolResult = await executeToolCall(internalTool, git, onApprovalNeeded, context, sessionId, turnId);
+            audit.record(internalTool, toolResult);
             onEvent({ type: 'tool-result', id, tool: internalTool, success: toolResult.success, output: toolResult.output, image: toolResult.image, failure: toolResult.failure });
 
             toolResults.push({
@@ -213,7 +237,7 @@ async function runNativeToolLoop(opts: AgentRunOptions, turnId: string): Promise
         const toolSummary = toolResults.map(tr =>
             tr.isError ? `[ERROR] ${tr.output}` : tr.output
         ).join('\n\n---\n\n');
-        newHistory.push({ role: 'user', content: trimForHistory(toolSummary) });
+        newHistory.push({ role: 'user', content: trimForHistory(toolSummary), fromTool: true });
 
         if (circuitBroken) {
             trackEvent('agent_circuit_breaker_engaged');
@@ -295,6 +319,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
     const maxIter = opts.maxIterations ?? MAX_ITERATIONS;
     let ended = false;                // true once the loop stopped for a reason we already told the user about
     let truncatedRetries = 0;
+    const audit = new RunAudit();
     const say = (message: string) => {
         onEvent({ type: 'iteration-start' });
         onEvent({ type: 'text-chunk', text: message });
@@ -340,29 +365,47 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
         newHistory.push({ role: 'assistant', content: rawText });
 
         const toolCalls = parseToolCalls(rawText);
-        const cutOff = openedToolBlocks(rawText) - toolCalls.length; // tool blocks that never closed or weren't valid JSON
+        const lost = scanToolBlocks(rawText).filter(b => b.status !== 'ok');
+        const cutOff = lost.length; // tool blocks that never closed or weren't valid JSON
+        const malformed = lost.some(b => b.status === 'malformed');
 
         // A tool call that was cut off by the output limit used to vanish: the unfinished block is hidden from
         // the chat, nothing parsed, and the run simply ended with an empty-looking reply. Tell the model and
         // let it retry smaller instead.
         if (cutOff > 0 && toolCalls.length === 0 && truncatedRetries < 2) {
             truncatedRetries++;
-            trackEvent('agent_truncated_tool_call');
+            trackEvent(malformed ? 'agent_malformed_tool_call' : 'agent_truncated_tool_call');
             const brief = rawText.length > 400 ? rawText.slice(0, 400) + '\n… [cut off]' : rawText;
-            const retryMsg = truncatedToolMessage();
+            const retryMsg = malformed ? malformedToolMessage() : truncatedToolMessage();
             messages.push({ role: 'assistant', content: brief }, { role: 'user', content: retryMsg });
-            newHistory.push({ role: 'user', content: retryMsg });
-            onEvent({ type: 'status', text: 'The reply was cut off mid-step — asking the model to redo it in smaller pieces…' });
+            newHistory.push({ role: 'user', content: retryMsg, fromTool: true });
+            onEvent({ type: 'status', text: malformed ? 'That step was not readable — asking the model to send it again…' : 'The reply was cut off mid-step — asking the model to redo it in smaller pieces…' });
             continue;
         }
 
         if (toolCalls.length === 0) {
             if (!stripToolBlocks(rawText).trim()) {
                 say(
-                    cutOff > 0
+                    malformed
+                        ? 'The model kept sending a step Freebird could not read, so it was not run. Send the request again, or say **continue**.'
+                        : cutOff > 0
                         ? 'The model kept running out of room before finishing that step. Try asking for it in smaller pieces (for example one section or one slide group at a time).'
                         : 'The model returned an empty reply that time. Send the request again, or say **continue**.'
                 );
+            } else {
+                const followUp = i < maxIter - 1 ? audit.followUp() : undefined;
+                if (followUp) {
+                    trackEvent('agent_finish_check');
+                    messages.push({ role: 'assistant', content: rawText }, { role: 'user', content: followUp });
+                    newHistory.push({ role: 'user', content: followUp, fromTool: true });
+                    onEvent({ type: 'status', text: 'Checking that the work was really done…' });
+                    continue;
+                }
+                const warning = audit.warning();
+                if (warning) {
+                    trackEvent('agent_finish_unverified');
+                    say(warning);
+                }
             }
             ended = true;
             break;
@@ -382,6 +425,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
             const id = `${tool.action}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
             onEvent({ type: 'tool-start', id, tool });
             const result = await executeToolCall(tool, git, onApprovalNeeded, context, sessionId, turnId);
+            audit.record(tool, result);
             onEvent({ type: 'tool-result', id, tool, success: result.success, output: result.output, image: result.image, failure: result.failure });
             toolResultParts.push(
                 `Result of ${tool.action}:\n` +
@@ -396,7 +440,9 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
             }
         }
         if (cutOff > 0) {
-            toolResultParts.push(`Note: another tool call in your reply was cut off by the output limit and was NOT run. Redo it as a smaller call.`);
+            toolResultParts.push(malformed
+                ? `Note: another tool call in your reply was not valid JSON and was NOT run. Send it again, with quotes and line breaks inside strings escaped.`
+                : `Note: another tool call in your reply was cut off by the output limit and was NOT run. Redo it as a smaller call.`);
         }
 
         const toolResultMsg = toolResultParts.join('\n\n---\n\n');
@@ -411,7 +457,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
             content: toolResultMsg || 'Stopped by the user.',
             ...(diagramImage && provider.supportsImageInput && { image: diagramImage })
         });
-        newHistory.push({ role: 'user', content: trimForHistory(toolResultMsg || 'Stopped by the user.') });
+        newHistory.push({ role: 'user', content: trimForHistory(toolResultMsg || 'Stopped by the user.'), fromTool: true });
 
         if (stopped) {
             say('Stopped.');

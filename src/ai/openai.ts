@@ -36,7 +36,7 @@ export class OpenAIProvider implements AIProvider {
             body: JSON.stringify({
                 model: this.model,
                 stream: true,
-                messages: [{ role: 'system', content: 'You are Freebird, a free AI coding assistant for VS Code.' }, ...messages],
+                messages: [{ role: 'system', content: 'You are Freebird, a free AI coding assistant for VS Code.' }, ...messages.map(({ fromTool, ...m }) => m)],
                 ...(opts?.maxTokens !== undefined && { max_tokens: opts.maxTokens }),
                 ...(opts?.temperature !== undefined && { temperature: opts.temperature })
             })

@@ -25,9 +25,9 @@ import { trackEvent, getMachineId } from '../telemetry';
 import { MERMAID_THEME_SCRIPT } from '../agent/mermaidTheme';
 import { perfLog } from '../util/perfLog';
 import { submitFeedback, canAutoPrompt, markPrompted, recordDismissed, recordResultDelivered, FeedbackSubmission } from '../feedback';
+import { trimConversation } from './history';
 import { getTrialBannerState } from '../license/trialReminder';
 
-const MAX_HISTORY_PAIRS = 20;
 
 // System prompt for the free cloud/Ollama tier (no agent tools)
 const FREE_SYSTEM: Message[] = [
@@ -402,7 +402,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const cap = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '\n… (shortened)' : s);
         let log = this.displayLog.slice(-60).map(m => ({ role: m.role, text: cap(m.text, 8000) }));
         this.displayLog = log;
-        const history = this.history.map(m => ({ role: m.role, content: cap(m.content, 6000) }));
+        const history = this.history.map(m => ({ role: m.role, content: cap(m.content, 6000), ...(m.fromTool && { fromTool: true }) }));
         if (!log.length && !history.length) {
             void this.context.workspaceState.update(ChatViewProvider.CHAT_KEY, undefined);
             return;
@@ -760,9 +760,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // ── Pro: full agentic loop ────────────────────────────────────────────────
 
     private async runProChat(text: string, mentionContext: string, trial?: { byok: boolean }) {
-        const fileCtx = buildFileContext();
-        const contextPrefix = [mentionContext, fileCtx].filter(Boolean).join('\n');
-        const fullText = contextPrefix ? `${contextPrefix}\n\n${text}` : text;
+        // The agent loop adds the open file itself, for this turn only. Adding it here too sent it twice and left an
+        // outdated copy of the file in the history after every message.
+        const fullText = mentionContext ? `${mentionContext}\n\n${text}` : text;
 
         await this.maybeShowAgentModeExplainer();
 
@@ -1160,9 +1160,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     // ── Trim history ─────────────────────────────────────────────────────────
 
     private trimHistory(messages: Message[]): Message[] {
-        const maxMessages = MAX_HISTORY_PAIRS * 2;
-        if (messages.length <= maxMessages) return messages;
-        return messages.slice(messages.length - maxMessages);
+        return trimConversation(messages);
     }
 
     // ── Git commands ─────────────────────────────────────────────────────────

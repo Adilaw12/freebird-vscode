@@ -24,7 +24,7 @@ export class OllamaProvider implements AIProvider, FIMProvider {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 model: this.model,
-                messages,
+                messages: messages.map(({ fromTool, ...m }) => m),
                 stream: true,
                 ...(opts && {
                     options: {

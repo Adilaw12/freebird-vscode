@@ -2,6 +2,13 @@
 
 ## \[Unreleased]
 
+### Fixed
+
+* **The agent checks its work before finishing.** If the only thing it did was tick an item in a to-do file, or a change failed and was never retried, it is asked once to finish the job or say plainly that it didn't. If the gap is still there, Freebird shows a warning.
+* **File edits containing code fences are no longer dropped.** A README, markdown file or docstring with a code block used to break the tool call, so nothing was written. Line breaks inside a call are now accepted too.
+* **An edit that matches several places is refused** instead of silently changing the first one.
+* **Long chats remember what you asked for.** Older requests are kept as a short list when the chat is trimmed, and the open file is sent once with the current message instead of leaving old copies behind.
+
 ### Changed
 
 * **Pro tab completions are capped at 200 a day** (was 1,000). At the old cap, a heavy user cost more in model fees than the $9.90 price. At the cap, completions pause until midnight UTC, and the message points to Ollama, which has no limit.

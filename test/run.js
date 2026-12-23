@@ -49,7 +49,8 @@ const suites = [
     require('./usage-stats.test.js'),
     require('./documents.test.js'),
     require('./cloud-errors.test.js'),
-    require('./error-breaker.test.js')
+    require('./error-breaker.test.js'),
+    require('./agent-reliability.test.js')
 ];
 
 (async () => {
