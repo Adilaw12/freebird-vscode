@@ -1,3 +1,5 @@
+import { readOrStall, droppedError, PROVIDER_IDLE_MS, STREAM_STALLED } from './streamGuard';
+
 /**
  * Splits a streaming HTTP body into complete lines, carrying any partial
  * trailing line over to the next network chunk.
@@ -34,6 +36,16 @@ export class LineBuffer {
     }
 }
 
+/** One read from an own-key provider, with a time limit on silence and a named error for a broken connection. */
+export async function readProvider(reader: ReadableStreamDefaultReader<Uint8Array>) {
+    try {
+        return await readOrStall(reader, PROVIDER_IDLE_MS);
+    } catch (err: any) {
+        if (err?.code === STREAM_STALLED || err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err;
+        throw droppedError();
+    }
+}
+
 /**
  * Yields the payload of every complete `data:` line in an SSE response,
  * trimmed (so `data: [DONE]` yields `[DONE]`). Non-data lines (event:, blank,
@@ -49,7 +61,7 @@ export async function* sseData(response: Response): AsyncGenerator<string> {
     };
 
     while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readProvider(reader);
         if (done) break;
         for (const line of buffer.push(value)) {
             const data = toData(line);

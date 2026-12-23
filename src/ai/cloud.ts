@@ -4,6 +4,7 @@ import { AIProvider, Message, CompletionOptions } from './provider';
 import { getStoredSession } from '../auth/github';
 import { QUOTA_KEY } from '../license/usage';
 import { trackEvent } from '../telemetry';
+import { readOrStall, STREAM_DROPPED, STREAM_INTERRUPTED, STREAM_STALLED } from './streamGuard';
 
 const API_BASE  = 'https://freebird-backend.vercel.app';
 
@@ -30,6 +31,14 @@ export function getPremiumAllowance(context: vscode.ExtensionContext): { remaini
  *                                     IP burst limit to prevent abuse
  */
 const STREAM_TIMEOUT_MS = 330_000; // above the backend's 300s function limit, so the server ends a stuck request first
+
+// The backend answers with headers as soon as a model accepts the request. It may try three in turn (90s + 30s + 30s).
+const FIRST_RESPONSE_MS = 165_000;
+// Once it has answered, it sends a heartbeat every 10s, so this much silence means the connection is dead.
+const HEARTBEAT_LOST_MS = 35_000;
+// Control characters from backend/lib/streamProtocol.js.
+const COMPLETE = '\u0004', FAILED = '\u0015';
+const CONTROL = /[\u0000\u0004\u0015]/g;
 
 /** Combines an optional caller signal with a timeout (AbortSignal.any needs Node 20+). */
 function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
@@ -182,10 +191,17 @@ export class CloudProvider implements AIProvider {
             isTabCompletion: opts?.isTabCompletion,
             premium: opts?.premium,
             agentTrial: opts?.agentTrial,
-            effort: opts?.effort
+            effort: opts?.effort,
+            // Asks for heartbeats and an explicit end marker. Completions are short and don't need them.
+            streamProtocol: opts?.isTabCompletion ? undefined : 2
         };
 
         let res: Response;
+        const connect = new AbortController();
+        const connectTimer = setTimeout(() => connect.abort(), FIRST_RESPONSE_MS);
+        const stopConnect = () => connect.abort(opts?.signal?.reason);
+        if (opts?.signal?.aborted) stopConnect();
+        opts?.signal?.addEventListener('abort', stopConnect, { once: true });
         try {
             res = await fetch(endpoint, {
                 method:  'POST',
@@ -196,9 +212,13 @@ export class CloudProvider implements AIProvider {
                 // backend's own 120s function limit (backend/vercel.json) so the server's limit,
                 // not this timer, normally ends a stuck request. 90s used to cut off requests
                 // the server was still happily working on.
-                signal:  withTimeout(opts?.signal, STREAM_TIMEOUT_MS)
+                signal:  withTimeout(connect.signal, STREAM_TIMEOUT_MS)
             });
         } catch (err: any) {
+            opts?.signal?.removeEventListener('abort', stopConnect);
+            if (connect.signal.aborted && !opts?.signal?.aborted) {
+                throw codedError('Freebird Cloud did not start answering in time. Try again in a moment.', 'CONNECT_TIMEOUT');
+            }
             if (isAbortOrTimeout(err)) throw err;
             // The request never got an answer (DNS, connection reset, offline, blocked network). Before this it
             // surfaced as a bare "fetch failed" with no code, so these failures were all counted as "unknown".
@@ -206,6 +226,8 @@ export class CloudProvider implements AIProvider {
                 `Couldn't reach Freebird Cloud${networkHint(err)}. Check your internet connection, VPN or proxy, then try again.`,
                 'NETWORK_ERROR'
             );
+        } finally {
+            clearTimeout(connectTimer);
         }
 
         if (res.status === 401) {
@@ -327,12 +349,19 @@ export class CloudProvider implements AIProvider {
         const reader  = res.body!.getReader();
         const decoder = new TextDecoder();
         let firstByteMs = -1, chars = 0;
+        const marked = res.headers.get('X-Stream-Protocol') === '2'; // false on a backend without heartbeats
+        let complete = false, failed = false;
 
         try {
             while (true) {
-                const { done, value } = await reader.read();
+                const { done, value } = marked ? await readOrStall(reader, HEARTBEAT_LOST_MS) : await reader.read();
                 if (done) break;
-                const text = decoder.decode(value, { stream: true });
+                let text = decoder.decode(value, { stream: true });
+                if (marked) {
+                    complete = complete || text.includes(COMPLETE);
+                    failed = failed || text.includes(FAILED);
+                    text = text.replace(CONTROL, '');
+                }
                 if (text) {
                     if (firstByteMs < 0) firstByteMs = Date.now() - t0;
                     chars += text.length;
@@ -340,15 +369,19 @@ export class CloudProvider implements AIProvider {
                 }
             }
         } catch (err: any) {
-            if (isAbortOrTimeout(err)) throw err;
+            if (isAbortOrTimeout(err) || err?.code === STREAM_STALLED) throw err;
             // The answer started and the connection then died ("terminated"). Named so it is not lumped in with
             // server errors; any text that already arrived stays on screen (the panel appends this note).
             perfLog(`request  STREAM DROPPED after ${((Date.now() - t0) / 1000).toFixed(1)}s, ${chars} chars`);
             throw codedError(
                 `The connection to Freebird Cloud dropped${chars > 0 ? ' partway through the answer' : ' before any text arrived'}${networkHint(err)}. Try again.`,
-                'STREAM_DROPPED'
+                STREAM_DROPPED
             );
+        } finally {
+            opts?.signal?.removeEventListener('abort', stopConnect);
         }
+        if (failed) throw codedError('The AI provider stopped partway through its answer. Try again in a moment.', STREAM_INTERRUPTED);
+        if (marked && !complete) throw codedError('The connection to Freebird Cloud closed before the answer was finished. Try again.', STREAM_DROPPED);
         // A request that ends without a single character of text is a failure, not an empty answer: the Pro
         // model can spend its whole output budget planning and stop before writing anything, which used to
         // end the run silently. (Tab completions legitimately come back empty, so they are exempt.)

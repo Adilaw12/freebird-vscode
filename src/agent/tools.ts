@@ -5,7 +5,8 @@ import * as https from 'https';
 import * as http from 'http';
 import * as dns from 'dns';
 import * as net from 'net';
-import { exec, execFile, ExecException } from 'child_process';
+import { execFile } from 'child_process';
+import { runShell } from '../util/runShell';
 import { GitService } from '../git/service';
 import { previewHtmlFile, previewHtmlFileWithRaster } from './preview';
 import { mermaidPage, svgPage, checkSvg } from './diagramPage';
@@ -471,7 +472,9 @@ export async function executeToolCall(
     onApprovalNeeded: ApprovalFn,
     context: vscode.ExtensionContext,
     sessionId: string,
-    turnId: string
+    turnId: string,
+    /** The Stop button: ends a running command at once. */
+    signal?: AbortSignal
 ): Promise<ToolResult> {
     try {
         switch (tool.action) {
@@ -483,7 +486,7 @@ export async function executeToolCall(
             case 'write_file':     return await writeFileTool(tool, onApprovalNeeded, turnId);
             case 'edit_file':      return await editFileTool(tool, onApprovalNeeded, turnId);
             case 'preview_html':   return await previewHtmlTool(tool);
-            case 'run_command':    return await runCommandTool(tool, onApprovalNeeded, turnId);
+            case 'run_command':    return await runCommandTool(tool, onApprovalNeeded, turnId, signal);
             case 'download_file':  return await downloadFileTool(tool, onApprovalNeeded, turnId);
             case 'create_diagram': return await createDiagramTool(tool);
             case 'create_drawing': return await createDrawingTool(tool);
@@ -971,7 +974,7 @@ async function previewHtmlTool(tool: ToolCall): Promise<ToolResult> {
     return { success: true, output: `Opened a live preview of ${relPath}. It refreshes automatically when files are saved.` };
 }
 
-async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string): Promise<ToolResult> {
+async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string, signal?: AbortSignal): Promise<ToolResult> {
     const command = String(tool.command ?? '');
     if (!command) return { success: false, output: 'run_command requires "command".' };
 
@@ -980,22 +983,18 @@ async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turn
 
     checkpoint.markTurnUnrevertable(turnId);
 
-    const root = getWorkspaceRoot();
-    return new Promise<ToolResult>(resolve => {
-        exec(command, { cwd: root, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-            (err: ExecException | null, stdout: string, stderr: string) => {
-                const combined = truncate(`${stdout}${stderr}`.trim() || '(no output)', MAX_TOOL_OUTPUT_CHARS);
-                if (err) {
-                    resolve({
-                        success: false,
-                        output: `${combined}\n\n[exit code ${err.code ?? 'unknown'}]`,
-                        failure: err.killed ? 'timeout' : 'exit'
-                    });
-                } else {
-                    resolve({ success: true, output: combined });
-                }
-            });
-    });
+    const run = await runShell(command, { cwd: getWorkspaceRoot(), timeoutMs: COMMAND_TIMEOUT_MS, signal });
+    const output = truncate(run.output || '(no output)', MAX_TOOL_OUTPUT_CHARS);
+    if (run.ended === 'stopped') return { success: false, output: `${output}\n\n[stopped by the user]` };
+    if (run.ended === 'timeout') {
+        return {
+            success: false,
+            failure: 'timeout',
+            output: `${output}\n\n[stopped after ${COMMAND_TIMEOUT_MS / 1000}s without finishing. Commands that keep running (dev servers, watchers) or ask for input can't be used here: use a one-off, non-interactive command, or ask the user to run it in their own terminal.]`
+        };
+    }
+    if (run.code !== 0) return { success: false, failure: 'exit', output: `${output}\n\n[exit code ${run.code ?? 'unknown'}]` };
+    return { success: true, output };
 }
 
 async function downloadFileTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string): Promise<ToolResult> {

@@ -26,8 +26,11 @@ import { MERMAID_THEME_SCRIPT } from '../agent/mermaidTheme';
 import { perfLog } from '../util/perfLog';
 import { submitFeedback, canAutoPrompt, markPrompted, recordDismissed, recordResultDelivered, FeedbackSubmission } from '../feedback';
 import { trimConversation } from './history';
+import { isLostStream } from '../ai/streamGuard';
 import { getTrialBannerState } from '../license/trialReminder';
 
+
+const APPROVAL_REMINDER_MS = 20_000;
 
 // System prompt for the free cloud/Ollama tier (no agent tools)
 const FREE_SYSTEM: Message[] = [
@@ -787,19 +790,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             });
             this.history = this.trimHistory(newHistory);
 
-            const summary = finalizeTurn(checkpointsRootFor(this.context), this.currentTurnId);
-            if (summary) {
-                changedFiles = true;
-                const isFirstEver = !this.context.globalState.get<boolean>('freebird.firstCheckpointSeen');
-                if (isFirstEver) await this.context.globalState.update('freebird.firstCheckpointSeen', true);
-                this.post({
-                    type: 'checkpoint-ready',
-                    id: summary.turnId,
-                    files: summary.files,
-                    unrevertable: summary.unrevertable,
-                    isFirstEver
-                });
-            }
+            changedFiles = await this.offerUndo();
         } catch (err: any) {
             if (trial && err?.code === 'AGENT_TRIAL_EXHAUSTED') {
                 // The server's budget is the source of truth (a reinstall or second
@@ -813,8 +804,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             this.post({ type: 'assistant-start' });
             this.post({
                 type: 'set-text',
-                text: `**Error:** ${err.message}\n\nRun \`Freebird: Configure AI Backend\` to check your settings.`
+                text: `**Error:** ${err.message}\n\n` + (isLostStream(err)
+                    ? 'Freebird already tried that step twice. Say **continue** to pick up from the last finished step.'
+                    : 'Run `Freebird: Configure AI Backend` to check your settings.')
             });
+            // Files may already have changed before the failure: keep the memory of it, and the undo card.
+            if (Array.isArray(err?.partialHistory)) this.history = this.trimHistory(err.partialHistory);
+            await this.offerUndo();
         }
         this.abortCtl = undefined;
         this.persistChat();
@@ -823,6 +819,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         // After the turn, not during it: a finished task that changed files is a real success.
         if (failureCode) await this.maybePromptFeedback('failure', failureCode);
         else if (changedFiles) await this.maybePromptFeedback('result', 'agent_run');
+    }
+
+    /** Shows the undo card for the files this run changed. Returns whether there were any. */
+    private async offerUndo(): Promise<boolean> {
+        const summary = finalizeTurn(checkpointsRootFor(this.context), this.currentTurnId);
+        if (!summary) return false;
+        const isFirstEver = !this.context.globalState.get<boolean>('freebird.firstCheckpointSeen');
+        if (isFirstEver) await this.context.globalState.update('freebird.firstCheckpointSeen', true);
+        this.post({
+            type: 'checkpoint-ready',
+            id: summary.turnId,
+            files: summary.files,
+            unrevertable: summary.unrevertable,
+            isFirstEver
+        });
+        return true;
     }
 
     // ── Free-tier Agent-mode runs ─────────────────────────────────────────────
@@ -1041,17 +1053,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             return Promise.resolve(true);
         }
         return new Promise<boolean>(resolve => {
-            this.pendingApprovals.set(id, resolve);
+            const notify = () => {
+                vscode.window.showInformationMessage(`Freebird is waiting for your approval: ${description}`, 'Open Freebird')
+                    .then(choice => { if (choice) this.focus(); });
+            };
+            // Also covers a card that is on screen but scrolled out of sight or not noticed.
+            const reminder = setTimeout(notify, APPROVAL_REMINDER_MS);
+            this.pendingApprovals.set(id, approved => {
+                clearTimeout(reminder);
+                this.post({ type: 'status', text: approved ? 'Approved - working…' : 'Continuing without that step…' });
+                resolve(approved);
+            });
+            this.post({ type: 'status', text: `Waiting for your approval: ${description}` });
             this.post({
                 type: 'approval-request', id, description, preview,
                 canApproveAll: ChatViewProvider.EDIT_APPROVALS.has(kind)
             });
             // The card sits at the bottom of the chat. If the sidebar is hidden or scrolled away the run looks
             // frozen, so say so outside the panel too.
-            if (!this.view?.visible) {
-                vscode.window.showInformationMessage(`Freebird is waiting for your approval: ${description}`, 'Open Freebird')
-                    .then(choice => { if (choice) this.focus(); });
-            }
+            if (!this.view?.visible) { clearTimeout(reminder); notify(); }
         });
     }
 
@@ -1082,6 +1102,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             case 'iteration-start':
                 this.rawBuffer = '';
                 this.post({ type: 'assistant-start' });
+                break;
+            case 'step-retry':
+                this.rawBuffer = '';
+                this.lastProgressLen = 0;
+                this.post({ type: 'set-text', text: '' });
                 break;
             case 'text-chunk': {
                 this.rawBuffer += event.text;
