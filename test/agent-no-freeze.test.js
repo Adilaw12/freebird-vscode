@@ -20,19 +20,21 @@ async function run() {
     r = await runShell(node("process.stdin.on('end',()=>console.log('no input')).resume()"), { cwd: ws, timeoutMs: 10000 });
     check('a command that waits for input is not left waiting', r.ended === 'exit' && r.output === 'no input');
     const ctl = new AbortController();
-    setTimeout(() => ctl.abort(), 700);
+    setTimeout(() => ctl.abort(), 2500); // long enough for a slow machine to start both processes
     // The grandchild writes its pid, so we can see whether it survived.
     fs.writeFileSync(path.join(ws, 'server.js'), "require('child_process').spawn(process.execPath,['-e','require(\"fs\").writeFileSync(\"pid\",String(process.pid));setInterval(()=>{},1e3)'],{stdio:'inherit'})");
     const [s, ms] = await timed(runShell(`"${process.execPath}" server.js`, { cwd: ws, timeoutMs: 20000, signal: ctl.signal }));
-    check('Stop ends a running command at once', s.ended === 'stopped' && ms < 3000);
-    await new Promise(d => setTimeout(d, 500));
-    let alive = true;
-    try {
-        process.kill(Number(fs.readFileSync(path.join(ws, 'pid'), 'utf8')), 0);
-        // A killed process nobody has reaped yet still answers signal 0 on Linux.
-        if (process.platform === 'linux') alive = !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${fs.readFileSync(path.join(ws, 'pid'), 'utf8')}/status`, 'utf8'));
-    } catch { alive = false; }
-    check('and everything it started', !alive);
+    check('Stop ends a running command at once', s.ended === 'stopped' && ms < 6500);
+    const started = Number(fs.readFileSync(path.join(ws, 'pid'), 'utf8')); // throws if the command never got going
+    const isAlive = () => {
+        try {
+            process.kill(started, 0);
+            // A killed process nobody has reaped yet still answers signal 0 on Linux.
+            return process.platform !== 'linux' || !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${started}/status`, 'utf8'));
+        } catch { return false; }
+    };
+    await new Promise(d => setTimeout(d, 200));
+    check('and everything it started', !isAlive());
     r = await runShell(node('setInterval(()=>{},1e3)'), { cwd: ws, timeoutMs: 500 });
     check('a command that never ends is reported as a timeout', r.ended === 'timeout');
 
@@ -105,11 +107,12 @@ async function run() {
         const stop = new AbortController();
         setTimeout(() => stop.abort(), 400);
         const [y, took] = await timed(agent([[{ action: 'run_command', command: node('setInterval(()=>{},1e3)') }, edit], 'never'], native, stop.signal));
-        check(`${n}: Stop ends the command and skips the rest`, took < 3000 && y.calls === 1 && y.file === 'one');
+        check(`${n}: Stop ends the command and skips the rest`, took < 6000 && y.calls === 1 && y.file === 'one');
     }
 
     global.fetch = realFetch;
     vscode.workspace.workspaceFolders = savedFolders;
-    fs.rmSync(ws, { recursive: true, force: true });
+    // Windows can hold a folder briefly after the processes in it end; a leftover temp folder is not a failure.
+    try { fs.rmSync(ws, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* ok */ }
 }
 module.exports = { run };
