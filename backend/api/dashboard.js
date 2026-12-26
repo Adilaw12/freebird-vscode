@@ -331,6 +331,7 @@ function render(data) {
     'inline_edit','ai_commit','chat_opened','upgrade_clicked','backend_configured',
     'license_activated','byok_blocked_no_license','trial_started',
     'trial_signin_failed','trial_start_failed','trial_already_used','trial_reminder_shown',
+    'feedback_submitted','feedback_failed',
     'trial_reminder_upgrade_clicked','trial_expired_message_shown','trial_expired_upgrade_clicked',
     'tab_completion_shown','tab_completion_empty','tab_completion_redundant','tab_completion_cancelled','tab_completion_cancelled_debounce','tab_completion_quota_blocked','tab_completion_error',
     'share_created','share_license_required','rules_loaded','rules_viewed',

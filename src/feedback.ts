@@ -77,11 +77,16 @@ export async function submitFeedback(context: vscode.ExtensionContext, f: Feedba
             }),
             signal: AbortSignal.timeout(8000)
         });
-        if (!res.ok) return false;
+        if (!res.ok) {
+            // Counted so a failed send is visible: the user only sees "Couldn't send", and nothing is recorded server-side.
+            trackEvent('feedback_failed', `http_${res.status}`);
+            return false;
+        }
         await recordEngaged(context);
         trackEvent('feedback_submitted', `${f.trigger}:${f.rating ?? 'note'}`);
         return true;
     } catch {
+        trackEvent('feedback_failed', 'network');
         return false;
     }
 }
