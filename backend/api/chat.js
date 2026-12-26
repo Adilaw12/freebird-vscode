@@ -287,7 +287,7 @@ export default async function handler(req, res) {
             // which would wrongly lock chat once completions run out.
             return res.status(429).json(isCompletion
                 ? {
-                    error: 'Daily tab-completion limit reached. Upgrade to Pro for unlimited access.',
+                    error: 'Daily tab-completion limit reached. Upgrade to Pro for 200 a day.',
                     code:  'COMPLETION_QUOTA_EXCEEDED',
                     limit: COMPLETION_DAILY_LIMIT
                 }

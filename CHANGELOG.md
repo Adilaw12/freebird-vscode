@@ -1,6 +1,6 @@
 # Changelog
 
-## \[Unreleased]
+## \[0.15.8] — Unreleased
 
 ### Fixed
 
@@ -13,6 +13,8 @@
 * **File edits containing code fences are no longer dropped.** A README, markdown file or docstring with a code block used to break the tool call, so nothing was written. Line breaks inside a call are now accepted too.
 * **An edit that matches several places is refused** instead of silently changing the first one.
 * **Long chats remember what you asked for.** Older requests are kept as a short list when the chat is trimmed, and the open file is sent once with the current message instead of leaving old copies behind.
+* **Usage limits are shown correctly.** The free-completions message said Pro was unlimited (it is 200 a day), and the chat's usage dots counted 20 free edits a day instead of 10.
+* **Failed feedback sends are counted**, so a broken feedback form shows up on the dashboard.
 
 ### Changed
 

@@ -49,7 +49,7 @@ function showCompletionWall(resetAt: number): void {
     const resetTime = new Date(resetAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     vscode.window.showWarningMessage(
         `Freebird: you've used today's free tab completions — they come back at ${resetTime}. Chat still works. ` +
-            'Pro makes completions unlimited and adds Agent mode.',
+            'Pro doubles the limit to 200 a day and adds Agent mode.',
         'Upgrade to Pro',
         'Use a local model'
     ).then(choice => {
@@ -104,7 +104,7 @@ class FreebirdCompletionProvider implements vscode.InlineCompletionItemProvider 
         if (!until || Date.now() >= until) { this.pausedItem.hide(); return; }
         const resetTime = new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
         this.pausedItem.text = '$(circle-slash) Completions paused';
-        this.pausedItem.tooltip = `Freebird: today's free tab completions are used up. They return at ${resetTime}. Click for options (Pro is unlimited).`;
+        this.pausedItem.tooltip = `Freebird: today's free tab completions are used up. They return at ${resetTime}. Click for options (Pro gets 200 a day).`;
         this.pausedItem.show();
         this.resumeTimer = setTimeout(() => this.refreshPausedItem(), Math.min(until - Date.now() + 1000, 2_147_000_000));
     }
