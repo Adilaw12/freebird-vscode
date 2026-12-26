@@ -34,7 +34,14 @@ async function run() {
         } catch { return false; }
     };
     await new Promise(d => setTimeout(d, 200));
-    check('and everything it started', !isAlive());
+    if (!check('and everything it started', !isAlive()) && process.platform === 'win32') {
+        // Says whether the kill was slow or refused, and cleans up the leftover process.
+        const { spawnSync } = require('child_process');
+        await new Promise(d => setTimeout(d, 2000));
+        console.log(`  DETAIL still running after 2s more: ${isAlive()}`);
+        const k = spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(started), '/T', '/F'], { encoding: 'utf8' });
+        console.log(`  DETAIL taskkill: exit ${k.status} ${k.error?.code ?? ''} ${(k.stdout + k.stderr).trim()}`);
+    }
     r = await runShell(node('setInterval(()=>{},1e3)'), { cwd: ws, timeoutMs: 500 });
     check('a command that never ends is reported as a timeout', r.ended === 'timeout');
 
