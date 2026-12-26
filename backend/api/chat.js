@@ -28,6 +28,7 @@ import { fetchAnthropicWithFallback, anthropicConfigured, SONNET_MODEL_CANDIDATE
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { textOnlyContent } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
+import { fimConfig, fimComplete, inRollout, splitAtCursor } from '../lib/fim.js';
 import { createReplyStream, readWithIdleLimit } from '../lib/streamProtocol.js';
 import { reserveAgentTrial, refundAgentTrial, AGENT_TRIAL_MAX_TOKENS } from '../lib/agentTrial.js';
 import { createUsageTracker, usageAudience, modelFamily, recordUsage } from '../lib/usageStats.js';
@@ -437,6 +438,23 @@ export default async function handler(req, res) {
         }
 
         marks.beforeUpstream = Date.now() - t0;
+        // Tab completions on a fill-in-the-middle model, for the share of users in the rollout (off by default).
+        // Any failure or slow answer falls through to Gemini below.
+        const fim = isCompletion ? fimConfig() : null;
+        if (fim && inRollout(normalizedLicenseKey ?? identityKey, fim.percent)) {
+            const cursor = splitAtCursor(messages[messages.length - 1]?.content);
+            if (cursor) {
+                try {
+                    const { text } = await fimComplete(fim, cursor.prefix, cursor.suffix);
+                    // Wrapped as a one-event stream so everything after this point stays the same.
+                    upstream = new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`);
+                    modelUsed = fim.model.split('/').pop();
+                    provider = 'fim';
+                } catch (err) {
+                    console.error('FIM completion failed, using Gemini:', err?.name === 'TimeoutError' ? 'timeout' : err?.message);
+                }
+            }
+        }
         if (!upstream) {
             const result = await withConnectTimeout(30_000, signal => fetchGeminiWithFallback(
                 'streamGenerateContent',
