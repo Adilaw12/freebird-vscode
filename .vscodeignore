@@ -17,3 +17,6 @@ diagrams/**
 scripts/**
 docs/**
 eval/**
+decks/**
+*.bundle
+*.patch
