@@ -5,7 +5,8 @@ import * as https from 'https';
 import * as http from 'http';
 import * as dns from 'dns';
 import * as net from 'net';
-import { exec, execFile, ExecException } from 'child_process';
+import { execFile } from 'child_process';
+import { runShell } from '../util/runShell';
 import { GitService } from '../git/service';
 import { previewHtmlFile, previewHtmlFileWithRaster } from './preview';
 import { mermaidPage, svgPage, checkSvg } from './diagramPage';
@@ -19,6 +20,7 @@ import { isPathIgnored, ignoreBlockMessage } from './ignoreCheck';
 import { isSpecialDocument, readDocument, looksBinary } from './documents';
 import { buildPptx, DeckSpec, SlideSpec } from './pptx';
 import { appendProjectMemory } from './memory';
+import { scanToolBlocks } from './toolBlocks';
 
 export interface ToolCall {
     action: string;
@@ -379,22 +381,16 @@ export const NATIVE_TOOL_GUIDELINES = `GUIDELINES:
 - For a presentation: read any attached brief, outline the story in a short numbered list, then call create_presentation once and offer specific tweaks.`;
 
 export function parseToolCalls(text: string): ToolCall[] {
-    const results: ToolCall[] = [];
-    const regex = /```tool\s*\n([\s\S]*?)```/g;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-        try {
-            const parsed = JSON.parse(match[1].trim());
-            if (typeof parsed.action === 'string') results.push(parsed);
-        } catch { /* skip malformed JSON */ }
-    }
-    return results;
+    return scanToolBlocks(text).filter(b => b.status === 'ok').map(b => b.json as ToolCall);
 }
 
 export function stripToolBlocks(text: string): string {
-    let result = text.replace(/```tool\s*\n[\s\S]*?```/g, '');
-    result = result.replace(/```tool[\s\S]*$/, '');
-    return result.trim();
+    let result = '', from = 0;
+    for (const b of scanToolBlocks(text)) {
+        result += text.slice(from, b.start);
+        from = b.end;
+    }
+    return (result + text.slice(from)).trim();
 }
 
 // Convert a NativeToolCall (from cloud provider) into our internal ToolCall format
@@ -476,7 +472,9 @@ export async function executeToolCall(
     onApprovalNeeded: ApprovalFn,
     context: vscode.ExtensionContext,
     sessionId: string,
-    turnId: string
+    turnId: string,
+    /** The Stop button: ends a running command at once. */
+    signal?: AbortSignal
 ): Promise<ToolResult> {
     try {
         switch (tool.action) {
@@ -488,7 +486,7 @@ export async function executeToolCall(
             case 'write_file':     return await writeFileTool(tool, onApprovalNeeded, turnId);
             case 'edit_file':      return await editFileTool(tool, onApprovalNeeded, turnId);
             case 'preview_html':   return await previewHtmlTool(tool);
-            case 'run_command':    return await runCommandTool(tool, onApprovalNeeded, turnId);
+            case 'run_command':    return await runCommandTool(tool, onApprovalNeeded, turnId, signal);
             case 'download_file':  return await downloadFileTool(tool, onApprovalNeeded, turnId);
             case 'create_diagram': return await createDiagramTool(tool);
             case 'create_drawing': return await createDrawingTool(tool);
@@ -890,6 +888,12 @@ async function editFileTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId
     const full = resolveWorkspacePath(relPath);
     const content = fs.readFileSync(full, 'utf8');
 
+    // Replacing the first of several identical matches could silently edit the wrong function.
+    const copies = content.split(oldStr).length - 1;
+    if (copies > 1) {
+        return { success: false, failure: 'match_failed', output: `oldStr appears ${copies} times in ${relPath}, so nothing was changed. Include a few more surrounding lines so it matches only the place you mean.` };
+    }
+
     let start = content.indexOf(oldStr);
     let end = start === -1 ? -1 : start + oldStr.length;
 
@@ -970,7 +974,7 @@ async function previewHtmlTool(tool: ToolCall): Promise<ToolResult> {
     return { success: true, output: `Opened a live preview of ${relPath}. It refreshes automatically when files are saved.` };
 }
 
-async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string): Promise<ToolResult> {
+async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string, signal?: AbortSignal): Promise<ToolResult> {
     const command = String(tool.command ?? '');
     if (!command) return { success: false, output: 'run_command requires "command".' };
 
@@ -979,22 +983,18 @@ async function runCommandTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turn
 
     checkpoint.markTurnUnrevertable(turnId);
 
-    const root = getWorkspaceRoot();
-    return new Promise<ToolResult>(resolve => {
-        exec(command, { cwd: root, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-            (err: ExecException | null, stdout: string, stderr: string) => {
-                const combined = truncate(`${stdout}${stderr}`.trim() || '(no output)', MAX_TOOL_OUTPUT_CHARS);
-                if (err) {
-                    resolve({
-                        success: false,
-                        output: `${combined}\n\n[exit code ${err.code ?? 'unknown'}]`,
-                        failure: err.killed ? 'timeout' : 'exit'
-                    });
-                } else {
-                    resolve({ success: true, output: combined });
-                }
-            });
-    });
+    const run = await runShell(command, { cwd: getWorkspaceRoot(), timeoutMs: COMMAND_TIMEOUT_MS, signal });
+    const output = truncate(run.output || '(no output)', MAX_TOOL_OUTPUT_CHARS);
+    if (run.ended === 'stopped') return { success: false, output: `${output}\n\n[stopped by the user]` };
+    if (run.ended === 'timeout') {
+        return {
+            success: false,
+            failure: 'timeout',
+            output: `${output}\n\n[stopped after ${COMMAND_TIMEOUT_MS / 1000}s without finishing. Commands that keep running (dev servers, watchers) or ask for input can't be used here: use a one-off, non-interactive command, or ask the user to run it in their own terminal.]`
+        };
+    }
+    if (run.code !== 0) return { success: false, failure: 'exit', output: `${output}\n\n[exit code ${run.code ?? 'unknown'}]` };
+    return { success: true, output };
 }
 
 async function downloadFileTool(tool: ToolCall, onApprovalNeeded: ApprovalFn, turnId: string): Promise<ToolResult> {

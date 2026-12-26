@@ -28,6 +28,8 @@ import { fetchAnthropicWithFallback, anthropicConfigured, SONNET_MODEL_CANDIDATE
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { textOnlyContent } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
+import { fimConfig, fimComplete, inRollout, splitAtCursor } from '../lib/fim.js';
+import { createReplyStream, readWithIdleLimit } from '../lib/streamProtocol.js';
 import { reserveAgentTrial, refundAgentTrial, AGENT_TRIAL_MAX_TOKENS } from '../lib/agentTrial.js';
 import { createUsageTracker, usageAudience, modelFamily, recordUsage } from '../lib/usageStats.js';
 
@@ -83,6 +85,8 @@ const SONNET_MIN_MAX_TOKENS = 16000;
 // Effort bounds how long Sonnet thinks before it writes. The client may ask for less on tasks where
 // something else does the checking (floor plans are validated in code); anything unrecognised is ignored.
 const SONNET_EFFORTS = ['low', 'medium', 'high'];
+// Longest silence accepted from an AI provider once its answer has started.
+const PROVIDER_IDLE_MS = 90_000;
 const MONITOR_TTL        = 8 * 24 * 60 * 60; // keep daily monitoring keys ~8 days
 
 const hashIp = (ip) => createHash('sha256').update(ip).digest('hex').slice(0, 16);
@@ -119,7 +123,7 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Server misconfigured', code: 'NO_API_KEY' });
     }
 
-    const { messages, sessionId: rawSession, authToken, licenseKey, templateId, templateLicenseKey, maxTokens: requestedMaxTokens = 2048, isTabCompletion, premium, agentTrial, effort: requestedEffort } = req.body ?? {};
+    const { messages, sessionId: rawSession, authToken, licenseKey, templateId, templateLicenseKey, maxTokens: requestedMaxTokens = 2048, isTabCompletion, premium, agentTrial, effort: requestedEffort, streamProtocol } = req.body ?? {};
     const isCompletion = isTabCompletion === true;
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -284,7 +288,7 @@ export default async function handler(req, res) {
             // which would wrongly lock chat once completions run out.
             return res.status(429).json(isCompletion
                 ? {
-                    error: 'Daily tab-completion limit reached. Upgrade to Pro for unlimited access.',
+                    error: 'Daily tab-completion limit reached. Upgrade to Pro for 200 a day.',
                     code:  'COMPLETION_QUOTA_EXCEEDED',
                     limit: COMPLETION_DAILY_LIMIT
                 }
@@ -383,6 +387,7 @@ export default async function handler(req, res) {
     // array (unlike Anthropic's separate top-level `system` field), placed first.
     //
     // ── Stream provider response back to extension ──────────────────────────
+    let reply = null;
     try {
         let upstream, modelUsed, provider;
 
@@ -433,6 +438,23 @@ export default async function handler(req, res) {
         }
 
         marks.beforeUpstream = Date.now() - t0;
+        // Tab completions on a fill-in-the-middle model, for the share of users in the rollout (off by default).
+        // Any failure or slow answer falls through to Gemini below.
+        const fim = isCompletion ? fimConfig() : null;
+        if (fim && inRollout(normalizedLicenseKey ?? identityKey, fim.percent)) {
+            const cursor = splitAtCursor(messages[messages.length - 1]?.content);
+            if (cursor) {
+                try {
+                    const { text } = await fimComplete(fim, cursor.prefix, cursor.suffix);
+                    // Wrapped as a one-event stream so everything after this point stays the same.
+                    upstream = new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`);
+                    modelUsed = fim.model.split('/').pop();
+                    provider = 'fim';
+                } catch (err) {
+                    console.error('FIM completion failed, using Gemini:', err?.name === 'TimeoutError' ? 'timeout' : err?.message);
+                }
+            }
+        }
         if (!upstream) {
             const result = await withConnectTimeout(30_000, signal => fetchGeminiWithFallback(
                 'streamGenerateContent',
@@ -509,6 +531,15 @@ export default async function handler(req, res) {
         // message_start / message_delta events — collected here, recorded below.
         const usageTracker = createUsageTracker();
 
+        reply = createReplyStream(res, streamProtocol === 2);
+        let providerFailed = false, sawMessageStop = false, clientGone = false;
+        // The user pressed Stop or closed the window: stop paying for an answer nobody will read.
+        res.on?.('close', () => {
+            if (res.writableFinished) return;
+            clientGone = true;
+            reader.cancel().catch(() => {});
+        });
+
         const handleLine = (line) => {
             const trimmed = line.trim();
             if (!trimmed.startsWith('data:')) return;
@@ -517,21 +548,44 @@ export default async function handler(req, res) {
             try {
                 const parsed = JSON.parse(jsonStr);
                 if (provider === 'anthropic') usageTracker.consume(parsed);
+                // Providers report a mid-answer failure (e.g. overloaded) as an event, not as an HTTP status.
+                if (parsed?.type === 'error' || parsed?.error) {
+                    providerFailed = true;
+                    console.error(`${provider} failed mid-answer:`, parsed.error?.type ?? parsed.error?.status ?? 'unknown');
+                    return;
+                }
+                if (parsed?.type === 'message_stop') sawMessageStop = true;
                 // Gemini: all non-thought parts of candidates[0].content (see lib/geminiText.js)
                 // Anthropic: content_block_delta events carry delta.text
                 const text = provider === 'anthropic'
                     ? (parsed?.type === 'content_block_delta' ? parsed?.delta?.text : undefined)
                     : geminiChunkText(parsed);
-                if (text) res.write(text);
+                if (text) reply.write(text);
             } catch { /* skip malformed SSE lines */ }
         };
 
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            splitter.push(value).forEach(handleLine);
+        try {
+            while (true) {
+                const { done, value } = await readWithIdleLimit(reader, PROVIDER_IDLE_MS);
+                if (done) break;
+                splitter.push(value).forEach(handleLine);
+            }
+            splitter.flush().forEach(handleLine);
+            // Anthropic always closes an answer with message_stop. Without it, the answer was cut off.
+            if (provider === 'anthropic' && !sawMessageStop) providerFailed = true;
+        } catch (err) {
+            providerFailed = true;
+            reader.cancel().catch(() => {});
+            console.error(`${provider} stream broke mid-answer:`, err?.message ?? err);
         }
-        splitter.flush().forEach(handleLine);
+
+        // "Failed requests are never charged" now covers answers lost partway too, for clients that retry them.
+        // Older clients can't tell the answer was cut off, so nothing changes for them.
+        if (providerFailed && !clientGone && streamProtocol === 2) {
+            if (premiumReserved && modelFamily(modelUsed) === 'sonnet') await redis.decr(premiumKey).catch(() => {});
+            else if (agentTrialReserved) await refundAgentTrial(redis, agentTrialKeys).catch(() => {});
+            else if (!unmetered) await refundQuota(redis, quotaKeys).catch(() => {});
+        }
 
         // Awaited before res.end(): on a serverless runtime, work started after
         // the response closes can be frozen mid-flight. recordUsage never throws.
@@ -544,12 +598,14 @@ export default async function handler(req, res) {
         }
 
         marks.total = Date.now() - t0;
-        console.log("chat-timing", JSON.stringify({ isCompletion, provider, ...marks }));
-        res.end();
+        console.log("chat-timing", JSON.stringify({ isCompletion, provider, failed: providerFailed, ...marks }));
+        reply.end(!providerFailed);
     } catch (err) {
         console.error('Chat handler error:', err);
         if (!res.headersSent) {
             res.status(500).json({ error: 'Internal error', code: 'SERVER_ERROR' });
+        } else if (reply) {
+            reply.end(false);
         } else {
             res.end();
         }

@@ -1,6 +1,20 @@
 # Changelog
 
-## \[Unreleased]
+## \[0.15.8] — Unreleased
+
+### Fixed
+
+* **The agent no longer sits silent on a dead connection.** Freebird Cloud now sends a heartbeat while the model thinks, so a lost connection is noticed within about 35 seconds instead of up to 5 and a half minutes. (Backend change: deploy `backend/` first. Until then the extension behaves as before.)
+* **A lost step is retried once.** If the answer breaks off partway, Freebird asks again automatically. An answer cut off by the AI provider is no longer shown as finished.
+* **Stop works during a command.** It ends the command and everything it started. Commands that run over 60 seconds are closed fully too, and the agent is told why.
+* **A run that fails partway is remembered.** Say **continue** to pick up from the last finished step, and the undo card still appears for files already changed.
+* **Approvals are harder to miss.** The status line says what Freebird is waiting for, and a notification appears after 20 seconds.
+* **The agent checks its work before finishing.** If the only thing it did was tick an item in a to-do file, or a change failed and was never retried, it is asked once to finish the job or say plainly that it didn't. If the gap is still there, Freebird shows a warning.
+* **File edits containing code fences are no longer dropped.** A README, markdown file or docstring with a code block used to break the tool call, so nothing was written. Line breaks inside a call are now accepted too.
+* **An edit that matches several places is refused** instead of silently changing the first one.
+* **Long chats remember what you asked for.** Older requests are kept as a short list when the chat is trimmed, and the open file is sent once with the current message instead of leaving old copies behind.
+* **Usage limits are shown correctly.** The free-completions message said Pro was unlimited (it is 200 a day), and the chat's usage dots counted 20 free edits a day instead of 10.
+* **Failed feedback sends are counted**, so a broken feedback form shows up on the dashboard.
 
 ### Changed
 

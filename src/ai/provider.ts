@@ -6,6 +6,8 @@ export interface Message {
     /** Set when this message carries an image (e.g. verify_diagram's rendered
      *  PNG) for a provider that supports it — see AIProvider.supportsImageInput. */
     image?: { mimeType: string; base64: string };
+    /** Tool output or an automatic note, not something the user typed. Never sent to a provider. */
+    fromTool?: boolean;
 }
 
 export interface CompletionOptions {

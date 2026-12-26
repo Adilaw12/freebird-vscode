@@ -42,7 +42,7 @@ export class AnthropicProvider implements AIProvider {
                 model: this.model,
                 max_tokens: opts?.maxTokens ?? 4096,
                 stream: true,
-                messages,
+                messages: messages.map(({ fromTool, ...m }) => m),
                 ...(opts?.temperature !== undefined && { temperature: opts.temperature })
             })
         });
