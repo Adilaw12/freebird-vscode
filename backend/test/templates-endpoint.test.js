@@ -34,6 +34,10 @@ globalThis.fetch = async (url, opts) => {
     const commands = JSON.parse(opts.body); // e.g. [["get","license:FB-..."]]
     const results = commands.map(cmd => {
         const [op, key] = cmd;
+        if (op === 'set') {
+            if (!(cmd.includes('nx') && store.has(key))) store.set(key, JSON.parse(cmd[2]));
+            return { result: Buffer.from('OK').toString('base64') };
+        }
         if (op !== 'get') return { result: null, error: `mock does not support ${op}` };
         const value = store.get(key);
         if (value === undefined) return { result: null };
