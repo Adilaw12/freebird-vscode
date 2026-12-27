@@ -75,12 +75,17 @@ export function cleanCompletion(raw, prefix, suffix) {
     const lines = text.split('\n');
     const repeat = next.length ? lines.findIndex((l, i) => i > 0 && l.trim().length > 2 && l.trim() === next[0]) : -1;
     if (repeat > 0) text = lines.slice(0, repeat).join('\n');
-    // A closing bracket on its own last line that the file already has, e.g. "a + b;\n}" inside an existing function.
-    // Only when the answer closes more than it opens, so a complete nested block keeps its own bracket.
-    for (let i = 0; next[i] && /^[)\]}]+[;,]?$/.test(next[i]) && closesTooMuch(text); i++) {
-        const at = text.lastIndexOf('\n');
-        if (at < 0 || text.slice(at + 1).trim() !== next[i]) break;
-        text = text.slice(0, at).replace(/\s+$/, '');
+    // Closing brackets at the end that the file already has, e.g. "a + b;\n}" inside an existing function. Only when
+    // the answer closes more than it opens, so a complete nested block keeps its own bracket.
+    if (closesTooMuch(text)) {
+        const out = text.split('\n');
+        for (let n = Math.min(out.length - 1, next.length); n > 0; n--) {
+            const end = out.slice(-n).map(l => l.trim());
+            if (end.every((l, i) => l === next[i] && /^[)\]}]+[;,]?$/.test(l))) {
+                text = out.slice(0, -n).join('\n');
+                break;
+            }
+        }
     }
     // And characters already there on this line, e.g. the ")" an editor inserted.
     const tail = restOfLine.trimEnd();
