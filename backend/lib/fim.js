@@ -52,6 +52,12 @@ export function splitAtCursor(content) {
     return { prefix: parts[0].replace(/^File: [^\n]*\n\n/, ''), suffix: parts[1] };
 }
 
+/** True if the text has more closing than opening brackets. Brackets inside strings are ignored. */
+function closesTooMuch(text) {
+    const code = text.replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, '');
+    return (code.match(/[)\]}]/g) ?? []).length > (code.match(/[([{]/g) ?? []).length;
+}
+
 /** Trims what FIM models add around a good answer: fences, special tokens, and code that already follows the cursor. */
 export function cleanCompletion(raw, prefix, suffix) {
     let text = String(raw ?? '').split(/<\|(?:fim_|endoftext|file_sep|repo_name|im_)|<｜/)[0];
@@ -69,6 +75,13 @@ export function cleanCompletion(raw, prefix, suffix) {
     const lines = text.split('\n');
     const repeat = next.length ? lines.findIndex((l, i) => i > 0 && l.trim().length > 2 && l.trim() === next[0]) : -1;
     if (repeat > 0) text = lines.slice(0, repeat).join('\n');
+    // A closing bracket on its own last line that the file already has, e.g. "a + b;\n}" inside an existing function.
+    // Only when the answer closes more than it opens, so a complete nested block keeps its own bracket.
+    for (let i = 0; next[i] && /^[)\]}]+[;,]?$/.test(next[i]) && closesTooMuch(text); i++) {
+        const at = text.lastIndexOf('\n');
+        if (at < 0 || text.slice(at + 1).trim() !== next[i]) break;
+        text = text.slice(0, at).replace(/\s+$/, '');
+    }
     // And characters already there on this line, e.g. the ")" an editor inserted.
     const tail = restOfLine.trimEnd();
     if (tail && !text.includes('\n') && text.endsWith(tail)) text = text.slice(0, -tail.length);

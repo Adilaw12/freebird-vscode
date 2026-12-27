@@ -388,6 +388,15 @@ export default async function handler(req, res) {
     //
     // ── Stream provider response back to extension ──────────────────────────
     let reply = null;
+    // Unique-IP monitoring. Runs alongside the AI call (awaited at the end), because waiting for it first added two
+    // database round trips to every completion.
+    let monitoring = Promise.resolve();
+    if (!unmetered && !agentTrialReserved) {
+        const p = redis.pipeline();
+        p.sadd(`monitor:ips:${today}`, hashIp(ip));
+        p.expire(`monitor:ips:${today}`, MONITOR_TTL);
+        monitoring = p.exec().catch(() => {});
+    }
     try {
         let upstream, modelUsed, provider;
 
@@ -480,14 +489,6 @@ export default async function handler(req, res) {
             });
         }
 
-        // Quota was already reserved atomically before this request began (see
-        // above) — no increment needed here. Just track unique-IP monitoring,
-        // which isn't limit-critical so a race on it doesn't matter.
-        if (!unmetered && !agentTrialReserved) {
-            await redis.sadd(`monitor:ips:${today}`, hashIp(ip)).catch(() => {});
-            await redis.expire(`monitor:ips:${today}`, MONITOR_TTL).catch(() => {});
-        }
-
         // Stream as plain text — extension reads line by line
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.setHeader('Transfer-Encoding', 'chunked');
@@ -523,6 +524,10 @@ export default async function handler(req, res) {
         }
 
         marks.upstreamHeaders = Date.now() - t0;
+        // Where a completion's time went, visible to the caller: checks (database) and model, in ms.
+        if (isCompletion) {
+            res.setHeader('Server-Timing', `checks;dur=${marks.beforeUpstream}, model;dur=${marks.upstreamHeaders - marks.beforeUpstream}`);
+        }
         const reader  = upstream.body.getReader();
         const splitter = createLineSplitter(); // see lib/sseLines.js for why chunks aren't parsed in isolation
 
@@ -597,6 +602,7 @@ export default async function handler(req, res) {
             });
         }
 
+        await monitoring;
         marks.total = Date.now() - t0;
         console.log("chat-timing", JSON.stringify({ isCompletion, provider, failed: providerFailed, ...marks }));
         reply.end(!providerFailed);
