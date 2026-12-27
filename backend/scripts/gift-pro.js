@@ -1,6 +1,6 @@
 // scripts/gift-pro.js — makes a free Pro licence that ends by itself. No card, no renewal.
 //
-//   node scripts/gift-pro.js customer@example.com [--days 30] [--sonnet 500]
+//   node scripts/gift-pro.js customer@example.com [--days 30] [--sonnet 100]
 //
 // It changes nothing: it prints a licence key and one command to paste into the Upstash console (CLI tab). The licence
 // works as soon as that command has run. It is stored as a long trial, so the existing expiry rules end it on time.
@@ -9,10 +9,10 @@ import { generateKey } from '../lib/keygen.js';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : Number(args.splice(i, 2)[1]); };
-const days = option('--days', 30), sonnet = option('--sonnet', 500);
+const days = option('--days', 30), sonnet = option('--sonnet', 100);
 const email = (args[0] ?? '').trim().toLowerCase();
 if (!/^[^\s@'"]+@[^\s@'"]+\.[^\s@'"]+$/.test(email) || !(days > 0 && days <= 365) || !(Number.isInteger(sonnet) && sonnet > 0)) {
-    console.error('Usage: node scripts/gift-pro.js customer@example.com [--days 30] [--sonnet 500]');
+    console.error('Usage: node scripts/gift-pro.js customer@example.com [--days 30] [--sonnet 100]');
     process.exit(1);
 }
 

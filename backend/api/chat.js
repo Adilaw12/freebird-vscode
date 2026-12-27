@@ -26,7 +26,7 @@ import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/gem
 import { geminiChunkText, GEMINI_THINKING_HEADROOM } from '../lib/geminiText.js';
 import { fetchAnthropicWithFallback, anthropicConfigured, SONNET_MODEL_CANDIDATES } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
-import { textOnlyContent } from '../lib/messageContent.js';
+import { textOnlyContent, withCacheBreakpoint } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
 import { fimConfig, fimComplete, inRollout, splitAtCursor } from '../lib/fim.js';
 import { createReplyStream, readWithIdleLimit } from '../lib/streamProtocol.js';
@@ -428,11 +428,14 @@ async function handleChat(req, res, early) {
         })
     };
 
+    // Only the Agent-mode loop sends premium:true. Its steps resend the whole conversation, so cache that too.
+    const claudeMessages = premium === true ? withCacheBreakpoint(anthropicMessages) : anthropicMessages;
+
     const anthropicBody = {
         max_tokens: maxTokens,
         temperature: 0.2,
         stream: true,
-        messages: anthropicMessages,
+        messages: claudeMessages,
         // Cached as one block: the whole system prompt (workspace tree, project
         // memory, project rules, tool guidelines) is identical across every
         // iteration of an Agent-mode turn and unchanged turn-to-turn within a
@@ -461,7 +464,7 @@ async function handleChat(req, res, early) {
                 max_tokens: Math.max(Number(maxTokens) || 0, SONNET_MIN_MAX_TOKENS),
                 stream: true,
                 output_config: { effort: SONNET_EFFORTS.includes(requestedEffort) ? requestedEffort : 'medium' },
-                messages: anthropicMessages,
+                messages: claudeMessages,
                 ...(anthropicBody.system && { system: anthropicBody.system })
             };
             try {
