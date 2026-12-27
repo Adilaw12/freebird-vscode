@@ -51,7 +51,8 @@ const suites = [
     require('./cloud-errors.test.js'),
     require('./error-breaker.test.js'),
     require('./agent-reliability.test.js'),
-    require('./agent-no-freeze.test.js')
+    require('./agent-no-freeze.test.js'),
+    require('./search-no-hang.test.js')
 ];
 
 (async () => {

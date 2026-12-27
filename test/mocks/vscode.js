@@ -28,6 +28,7 @@ function getConfiguration(section) {
 }
 
 module.exports = {
+    CancellationTokenSource: class { constructor() { this.token = {}; } cancel() {} dispose() {} },
     // Test-only helpers, not part of the real vscode API:
     __setMockConfig(cfg) { mockConfig = cfg; },
     __getCalls() { return calls; },
