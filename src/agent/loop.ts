@@ -8,7 +8,7 @@ import { buildFileContext } from '../chat/contextBuilder';
 import { readProjectMemory, MEMORY_RELATIVE_PATH } from './memory';
 import { readProjectRules, RULES_RELATIVE_PATH } from './rules';
 import { trackEvent } from '../telemetry';
-import { scanToolBlocks } from './toolBlocks';
+import { scanToolBlocks, hasUnrunToolCall } from './toolBlocks';
 import { RunAudit } from './runAudit';
 import { isLostStream } from '../ai/streamGuard';
 
@@ -93,6 +93,13 @@ function malformedToolMessage(): string {
     return (
         `Your last tool call was not valid JSON, so nothing was executed. Send the same call again as one JSON object: ` +
         `escape double quotes inside strings as \\" and line breaks as \\n. Do not apologise or restate the plan.`
+    );
+}
+
+function unrunToolMessage(): string {
+    return (
+        `Your last reply wrote a tool call outside a \`\`\`tool block, so it was NOT run. If you meant to run it, send it again ` +
+        `as one valid JSON object inside a \`\`\`tool block, with a value for every field. If it was only an example, say so.`
     );
 }
 
@@ -351,6 +358,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
     const maxIter = opts.maxIterations ?? MAX_ITERATIONS;
     let ended = false;                // true once the loop stopped for a reason we already told the user about
     let truncatedRetries = 0;
+    let askedToResend = false;
     const audit = new RunAudit();
     const say = (message: string) => {
         onEvent({ type: 'iteration-start' });
@@ -415,6 +423,17 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
             messages.push({ role: 'assistant', content: brief }, { role: 'user', content: retryMsg });
             newHistory.push({ role: 'user', content: retryMsg, fromTool: true });
             onEvent({ type: 'status', text: malformed ? 'That step was not readable — asking the model to send it again…' : 'The reply was cut off mid-step — asking the model to redo it in smaller pieces…' });
+            continue;
+        }
+
+        if (cutOff === 0 && toolCalls.length === 0 && !askedToResend && i < maxIter - 1
+            && hasUnrunToolCall(rawText, NATIVE_TOOL_SCHEMAS.map(t => t.name))) {
+            askedToResend = true;
+            trackEvent('agent_unfenced_tool_call');
+            const retryMsg = unrunToolMessage();
+            messages.push({ role: 'assistant', content: rawText }, { role: 'user', content: retryMsg });
+            newHistory.push({ role: 'user', content: retryMsg, fromTool: true });
+            onEvent({ type: 'status', text: 'That step was not run — asking the model to send it again…' });
             continue;
         }
 

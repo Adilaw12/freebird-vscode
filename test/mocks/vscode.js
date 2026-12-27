@@ -35,6 +35,10 @@ module.exports = {
 
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 
+    CancellationTokenSource: class {
+        constructor() { this.token = { isCancellationRequested: false }; }
+        cancel() { this.token.isCancellationRequested = true; }
+    },
     workspace: {
         getConfiguration,
         workspaceFolders: undefined,

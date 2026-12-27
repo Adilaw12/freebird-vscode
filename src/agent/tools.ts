@@ -473,13 +473,13 @@ export async function executeToolCall(
     context: vscode.ExtensionContext,
     sessionId: string,
     turnId: string,
-    /** The Stop button: ends a running command at once. */
+    /** The Stop button: ends a running command or file listing at once. */
     signal?: AbortSignal
 ): Promise<ToolResult> {
     try {
         switch (tool.action) {
             case 'read_file':      return await readFileTool(tool);
-            case 'list_files':     return await listFilesTool(tool);
+            case 'list_files':     return await listFilesTool(tool, signal);
             case 'search_code':    return await searchCodeTool(tool);
             case 'search_codebase_semantic': return await searchCodebaseSemanticTool(tool, context, sessionId);
             case 'fetch_url':      return await fetchUrlTool(tool);
@@ -547,9 +547,28 @@ async function readFileTool(tool: ToolCall): Promise<ToolResult> {
     return { success: true, output: truncate(content, MAX_READ_CHARS) };
 }
 
-async function listFilesTool(tool: ToolCall): Promise<ToolResult> {
-    const pattern = String(tool.pattern ?? '**/*');
-    const uris = await vscode.workspace.findFiles(pattern, EXCLUDE_GLOB, 500);
+const LIST_FILES_TIMEOUT_MS = 30_000;
+
+/** findFiles has no time limit of its own, and on a very large folder it can look like the agent has frozen. */
+function findFilesWithLimit(pattern: string, signal?: AbortSignal): Promise<vscode.Uri[] | undefined> {
+    const cancel = new vscode.CancellationTokenSource();
+    return new Promise((resolve, reject) => {
+        const giveUp = () => { cancel.cancel(); done(); resolve(undefined); };
+        const timer = setTimeout(giveUp, LIST_FILES_TIMEOUT_MS);
+        const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', giveUp); };
+        if (signal?.aborted) return giveUp();
+        signal?.addEventListener('abort', giveUp);
+        vscode.workspace.findFiles(pattern, EXCLUDE_GLOB, 500, cancel.token)
+            .then(uris => { done(); resolve(uris); }, err => { done(); reject(err); });
+    });
+}
+
+async function listFilesTool(tool: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
+    const pattern = String(tool.pattern || '**/*');
+    const uris = await findFilesWithLimit(pattern, signal);
+    if (!uris) {
+        return { success: false, output: signal?.aborted ? 'Stopped by the user.' : `Listing "${pattern}" took too long. Use a narrower pattern, such as src/**/*.` };
+    }
     const root = getWorkspaceRoot();
     const files = uris
         .map(u => vscode.workspace.asRelativePath(u))

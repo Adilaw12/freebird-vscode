@@ -1,5 +1,12 @@
 # Changelog
 
+## \[0.15.9]
+
+### Fixed
+
+* **A tool call written the wrong way no longer ends the run silently.** The agent is asked once to send it again.
+* **Listing files can be stopped**, and gives up after 30 seconds instead of waiting indefinitely.
+
 ## \[0.15.8] — 2026-12-26
 
 ### Fixed
