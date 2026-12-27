@@ -75,6 +75,7 @@ export function cleanCompletion(raw, prefix, suffix) {
     const lines = text.split('\n');
     const repeat = next.length ? lines.findIndex((l, i) => i > 0 && l.trim().length > 2 && l.trim() === next[0]) : -1;
     if (repeat > 0) text = lines.slice(0, repeat).join('\n');
+    text = text.replace(/\s+$/, ''); // models often end with a newline, which would hide the last line from the check below
     // Closing brackets at the end that the file already has, e.g. "a + b;\n}" inside an existing function. Only when
     // the answer closes more than it opens, so a complete nested block keeps its own bracket.
     if (closesTooMuch(text)) {
@@ -95,14 +96,14 @@ export function cleanCompletion(raw, prefix, suffix) {
 }
 
 /** One completion. Throws on any failure, with a short message that never contains the user's code. */
-export async function fimComplete(config, prefix, suffix, { timeoutMs = FIM_TIMEOUT_MS } = {}) {
+export async function fimComplete(config, prefix, suffix, { timeoutMs = FIM_TIMEOUT_MS, signal } = {}) {
     const res = await fetch(config.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
         body: JSON.stringify({
             model: config.model, max_tokens: MAX_TOKENS, temperature: 0, ...FORMATS[config.format](prefix, suffix)
         }),
-        signal: AbortSignal.timeout(timeoutMs)
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
     });
     if (!res.ok) throw new Error(`http_${res.status}`);
     const data = await res.json();

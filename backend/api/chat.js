@@ -109,7 +109,57 @@ async function withConnectTimeout(ms, doFetch) {
     }
 }
 
+// Who is over their completion limit today, as far as this server instance has seen. They get the limit check first,
+// so running the model alongside the check can't be used to get free model calls after the limit.
+const overLimit = { day: '', keys: new Set() };
+function overLimitToday() {
+    const day = new Date().toISOString().slice(0, 10);
+    if (overLimit.day !== day) { overLimit.day = day; overLimit.keys.clear(); }
+    return overLimit.keys;
+}
+const callerKeys = req => [
+    `id:${req.body?.licenseKey || req.body?.sessionId || ''}`,
+    `ip:${((req.headers['x-forwarded-for'] || '').split(',')[0] || 'anon').trim()}`
+];
+
+/**
+ * Starts a tab completion on the FIM model straight away, while the licence and limit checks run. Those checks are
+ * database trips; waiting for them first added 200ms or more to every suggestion. Nothing is sent to the user until
+ * the checks pass, and the model call is cancelled if they don't.
+ */
+function startCompletion(req) {
+    const { messages, isTabCompletion } = req.body ?? {};
+    if (req.method !== 'POST' || isTabCompletion !== true || !Array.isArray(messages)) return null;
+    const fim = fimConfig();
+    const keys = callerKeys(req);
+    if (!fim || !inRollout(keys[0] === 'id:' ? keys[1] : keys[0], fim.percent)) return null;
+    const cursor = splitAtCursor(messages[messages.length - 1]?.content);
+    if (!cursor) return null;
+
+    const ctrl = new AbortController();
+    const run = async () => {
+        const started = Date.now();
+        try {
+            const { text } = await fimComplete(fim, cursor.prefix, cursor.suffix, { signal: ctrl.signal });
+            return { text, ms: Date.now() - started };
+        } catch (err) {
+            return { err, ms: Date.now() - started };
+        }
+    };
+    let result = keys.some(k => overLimitToday().has(k)) ? null : run();
+    return { model: fim.model.split('/').pop(), result: () => (result ??= run()), cancel: () => ctrl.abort() };
+}
+
 export default async function handler(req, res) {
+    const early = startCompletion(req);
+    try {
+        return await handleChat(req, res, early);
+    } finally {
+        early?.cancel(); // no effect once it has finished
+    }
+}
+
+async function handleChat(req, res, early) {
     // Timing marks, logged once per request, to find where the time goes (completions feel slow).
     const t0 = Date.now();
     const marks = {};
@@ -265,6 +315,15 @@ export default async function handler(req, res) {
     let sessionUsed = 0, ipUsed = 0;
     marks.beforeQuota = Date.now() - t0;
 
+    // Unique-IP monitoring. Runs alongside the limit check and the AI call (awaited at the end), so it never adds a
+    // database round trip of its own.
+    let monitoring = Promise.resolve();
+    if (!unmetered && !agentTrialReserved) {
+        const p = redis.pipeline();
+        p.sadd(`monitor:ips:${today}`, hashIp(ip));
+        p.expire(`monitor:ips:${today}`, MONITOR_TTL);
+        monitoring = p.exec().catch(() => {});
+    }
     if (!unmetered && !agentTrialReserved) {
         const result = await reserveQuota(redis, quotaKeys, {
             dailyLimit,
@@ -283,6 +342,7 @@ export default async function handler(req, res) {
             });
         }
         if (result.blocked) {
+            if (isCompletion) callerKeys(req).forEach(k => overLimitToday().add(k));
             // Distinct code for completions: clients treat QUOTA_EXCEEDED as
             // "chat quota is 0" and gate chat features on it (extension.ts),
             // which would wrongly lock chat once completions run out.
@@ -309,6 +369,7 @@ export default async function handler(req, res) {
             QUOTA_TTL
         );
         if (blocked) {
+            overLimitToday().add(callerKeys(req)[0]);
             return res.status(429).json({
                 error: `Pro tab-completion limit of ${PRO_COMPLETION_DAILY_LIMIT} reached for today. Completions resume tomorrow, or switch to Ollama for unlimited local completions.`,
                 code:  'PRO_COMPLETION_LIMIT',
@@ -388,15 +449,6 @@ export default async function handler(req, res) {
     //
     // ── Stream provider response back to extension ──────────────────────────
     let reply = null;
-    // Unique-IP monitoring. Runs alongside the AI call (awaited at the end), because waiting for it first added two
-    // database round trips to every completion.
-    let monitoring = Promise.resolve();
-    if (!unmetered && !agentTrialReserved) {
-        const p = redis.pipeline();
-        p.sadd(`monitor:ips:${today}`, hashIp(ip));
-        p.expire(`monitor:ips:${today}`, MONITOR_TTL);
-        monitoring = p.exec().catch(() => {});
-    }
     try {
         let upstream, modelUsed, provider;
 
@@ -449,19 +501,16 @@ export default async function handler(req, res) {
         marks.beforeUpstream = Date.now() - t0;
         // Tab completions on a fill-in-the-middle model, for the share of users in the rollout (off by default).
         // Any failure or slow answer falls through to Gemini below.
-        const fim = isCompletion ? fimConfig() : null;
-        if (fim && inRollout(normalizedLicenseKey ?? identityKey, fim.percent)) {
-            const cursor = splitAtCursor(messages[messages.length - 1]?.content);
-            if (cursor) {
-                try {
-                    const { text } = await fimComplete(fim, cursor.prefix, cursor.suffix);
-                    // Wrapped as a one-event stream so everything after this point stays the same.
-                    upstream = new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`);
-                    modelUsed = fim.model.split('/').pop();
-                    provider = 'fim';
-                } catch (err) {
-                    console.error('FIM completion failed, using Gemini:', err?.name === 'TimeoutError' ? 'timeout' : err?.message);
-                }
+        if (early) {
+            const { text, err, ms } = await early.result();
+            marks.model = ms;
+            if (!err) {
+                // Wrapped as a one-event stream so everything after this point stays the same.
+                upstream = new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`);
+                modelUsed = early.model;
+                provider = 'fim';
+            } else {
+                console.error('FIM completion failed, using Gemini:', err?.name === 'TimeoutError' ? 'timeout' : err?.message);
             }
         }
         if (!upstream) {
@@ -524,9 +573,9 @@ export default async function handler(req, res) {
         }
 
         marks.upstreamHeaders = Date.now() - t0;
-        // Where a completion's time went, visible to the caller: checks (database) and model, in ms.
+        // Where a completion's time went, in ms: checks (database) and model overlap, so total is less than their sum.
         if (isCompletion) {
-            res.setHeader('Server-Timing', `checks;dur=${marks.beforeUpstream}, model;dur=${marks.upstreamHeaders - marks.beforeUpstream}`);
+            res.setHeader('Server-Timing', `checks;dur=${marks.beforeUpstream}, model;dur=${marks.model ?? marks.upstreamHeaders - marks.beforeUpstream}, total;dur=${marks.upstreamHeaders}`);
         }
         const reader  = upstream.body.getReader();
         const splitter = createLineSplitter(); // see lib/sseLines.js for why chunks aren't parsed in isolation
