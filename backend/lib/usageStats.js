@@ -58,6 +58,11 @@ export function modelFamily(modelUsed) {
     return 'other';
 }
 
+/** Like modelFamily, but keeps models apart when their prices differ. Used for cost records only. */
+export function priceFamily(modelUsed) {
+    return String(modelUsed || '').toLowerCase().includes('sonnet-5-6') ? 'sonnet-5-6' : modelFamily(modelUsed);
+}
+
 export function usageKey(date) {
     return `telemetry:usage:${date}`;
 }
@@ -96,10 +101,12 @@ export async function recordUsage(redis, date, snapshot, dims, ttlSeconds = 90 *
 
 // Per-million-token prices (USD). Haiku 4.5 verified against the console bill
 // on 2026-10-05; Sonnet 5 from the figures noted in api/chat.js. Cache writes
-// cost 1.25x the input price and cache reads 0.1x (5-minute ephemeral cache).
+// cost 1.25x the input price and cache reads 0.1x (5-minute ephemeral cache),
+// except Sonnet 5.6, whose cache reads are 0.05x (pricing page, 2026-12-28).
 export const PRICES = {
     haiku:  { input: 1, output: 5 },
-    sonnet: { input: 2, output: 10 }
+    sonnet: { input: 2, output: 10 },
+    'sonnet-5-6': { input: 2, output: 10, cacheRead: 0.05 }
 };
 
 export function costOf(totals, family) {
@@ -108,7 +115,7 @@ export function costOf(totals, family) {
     return (
         (totals.input       * p.input +
          totals.cache_write * p.input * 1.25 +
-         totals.cache_read  * p.input * 0.1 +
+         totals.cache_read  * p.input * (p.cacheRead ?? 0.1) +
          totals.output      * p.output) / 1_000_000
     );
 }

@@ -636,8 +636,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 helpLines.push(
                     '**Pro plan (Freebird Cloud):**',
                     premium
-                        ? `${premium.remaining}/${premium.limit} premium Agent-mode requests left this month on Claude Sonnet 5 — after that, Agent mode continues on Claude Haiku.`
-                        : 'Agent mode uses your monthly Claude Sonnet 5 allowance first, then continues on Claude Haiku.',
+                        ? `${premium.remaining}/${premium.limit} premium Agent-mode requests left this month on Claude Sonnet — after that, Agent mode continues on Claude Haiku.`
+                        : 'Agent mode uses your monthly Claude Sonnet allowance first, then continues on Claude Haiku.',
                     ''
                 );
             }

@@ -13,7 +13,7 @@ const { suite, check, summary } = require('./helpers');
 async function run() {
     const modPath = path.join(__dirname, '..', 'backend', 'lib', 'usageStats.js');
     const {
-        createUsageTracker, usageAudience, modelFamily, usageIncrements,
+        createUsageTracker, usageAudience, modelFamily, priceFamily, usageIncrements,
         recordUsage, usageKey, costOf, PRICES
     } = await import(`file://${modPath}`);
 
@@ -61,6 +61,7 @@ async function run() {
     {
         check('haiku', modelFamily('claude-haiku-4-5-20251001') === 'haiku');
         check('sonnet', modelFamily('claude-sonnet-5') === 'sonnet');
+        check('5.6 is still sonnet, but costed separately', modelFamily('claude-sonnet-5-6') === 'sonnet' && priceFamily('claude-sonnet-5-6') === 'sonnet-5-6' && priceFamily('claude-sonnet-5') === 'sonnet');
         check('unknown/missing is "other", not a crash', modelFamily(undefined) === 'other' && modelFamily('gemini-3.1-flash-lite') === 'other');
     }
 
@@ -101,6 +102,8 @@ async function run() {
 
         const cached = costOf({ input: 0, cache_write: 0, cache_read: 1_000_000, output: 0 }, 'haiku');
         check('cache reads cost a tenth of normal input', Math.abs(cached - 0.1) < 1e-9);
+        const cached56 = costOf({ input: 0, cache_write: 0, cache_read: 1_000_000, output: 0 }, 'sonnet-5-6');
+        check('Sonnet 5.6 cache reads cost $0.10 per million', Math.abs(cached56 - 0.1) < 1e-9);
         const written = costOf({ input: 0, cache_write: 1_000_000, cache_read: 0, output: 0 }, 'haiku');
         check('cache writes cost 1.25x normal input', Math.abs(written - 1.25) < 1e-9);
         check('an unknown model family has no price (reported as n/a, not $0)', costOf({ input: 1, cache_write: 0, cache_read: 0, output: 1 }, 'other') === null);
