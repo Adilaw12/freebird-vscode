@@ -5,11 +5,13 @@
 //
 //   FIM_API_KEY           required; without it completions stay on Gemini
 //   FIM_URL               e.g. https://api.deepinfra.com/v1/openai/completions
-//   FIM_MODEL             e.g. Qwen/Qwen3-Coder-30B-A3B-Instruct
-//   FIM_FORMAT            qwen | qwen-chat | deepseek | suffix   (how the gap is written; see FORMATS)
+//   FIM_MODEL             e.g. deepseek-ai/DeepSeek-V4.1-Flash-1214
+//   FIM_FORMAT            deepseek | suffix | qwen | qwen-chat   (how the gap is written; see FORMATS)
 //   FIM_ROLLOUT_PERCENT   0-100, default 0. Each user stays on one side.
 //
 // Compare candidates with scripts/fim-bench.js before raising the percentage.
+// 2026-12-26, 60 gaps, from Melbourne: DeepSeek Flash on DeepInfra 52% exact, p50 524ms, p95 971ms; Gemini Flash-Lite
+// 47%, 952ms, 1435ms. Qwen3-Coder 30B on DeepInfra gave almost no usable answers in either format.
 
 import { createHash } from 'crypto';
 
