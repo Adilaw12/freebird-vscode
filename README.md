@@ -23,6 +23,24 @@ When the free cloud allowance runs out, keep going for free with Ollama or your 
 
 ---
 
+## We got some things wrong. Here's what changed in 0.15.8.
+
+Users told us Agent mode wasn't reliable enough, and they were right. We reproduced the problems and fixed them:
+
+| What was going wrong | What happens now |
+|---|---|
+| The agent could tick off a to-do item and report success without doing the work | It checks what it really changed before finishing. If the work isn't there, it goes back to do it, or you see a warning |
+| Some file edits were silently dropped, mostly in files containing code blocks | Those edits go through, and an edit that can't be applied is reported |
+| It could freeze for minutes on a lost connection | A dropped connection is noticed in about 35 seconds and the step is retried once. You can say **continue** to pick up where it stopped |
+| Stop didn't interrupt a running command | Stop ends the command and everything it started |
+| Long chats forgot what you had asked for | Your earlier requests stay with the chat |
+
+**Still being worked on:** tab completion on Freebird Cloud isn't fast enough yet, so it's off by default until it is. No AI agent gets everything right, which is why Freebird asks before each edit and command, and keeps an undo for every turn.
+
+If you left because of any of this, we'd like you to try it again and tell us what you find: [support@ten-labs.com.au](mailto:support@ten-labs.com.au) or [open an issue](https://github.com/Adilaw12/freebird-vscode/issues). The full list is in the [changelog](CHANGELOG.md).
+
+---
+
 ## Why Freebird
 
 | | Copilot | Cursor | Freebird Free | Freebird Pro |
@@ -83,12 +101,13 @@ We ran our own **Codebase Cartographer** prompt template against this repo — r
 | Unlimited local Ollama (100% private) | ✅ | ✅ |
 | **Bring your own API keys — BYOK (Anthropic / OpenAI / DeepSeek / Qwen / Kimi K3 / Custom Provider)**, direct-to-LLM speed & total privacy | ✅ | ✅ |
 | AI tab completion on Ollama or BYOK (ghost text, as you type) | ✅ | ✅ |
+| AI tab completion on Freebird Cloud (off by default while we make it faster) | 100/day | 200/day |
 | Project rules — `.freebird/rules.md`, your own conventions, always loaded | ✅ | ✅ |
 | Inline edit (`Ctrl+Alt+K`) & AI commit, cloud-powered | 10/day | **Unlimited** |
 | **Multi-file agent edits, terminal commands, checkpoints** | — | ✅ |
 | **Project memory across sessions** | — | ✅ |
 | **Share a selection with a colleague** — a link, not repo access | — | ✅ |
-| Cloud model | Gemini Flash Lite | **Claude Haiku 4.5** |
+| Cloud model | Gemini Flash Lite | **Claude Haiku 4.5**. Agent mode starts on **Claude Sonnet**, with a monthly allowance counted per step, then continues on Haiku |
 
 Free tier responses are tagged with the model that answered right in the chat panel — you always know whether you're on the lite model or not, not left to guess.
 
@@ -157,7 +176,7 @@ The agent can fetch a webpage's readable content directly — documentation, an 
 Select any code, press `Ctrl+Alt+K`, type an instruction, and the selection is rewritten in place.
 
 ### AI Tab Completion
-Ghost-text suggestions as you type, on every tier — accept with `Tab`. Runs through whatever backend you've configured, same as the rest of Freebird: instant and unlimited on Ollama, otherwise it's a cloud-powered edit like inline edit and AI commit.
+Ghost-text suggestions as you type. Accept with `Tab`. On by default with local Ollama, where it's unlimited and private, and with your own API key. On Freebird Cloud it's off by default while we make it faster. To try it anyway, turn on `freebird.tabCompletion.enabled` (100 completions a day on Free, 200 on Pro, separate from your 10 daily edits).
 
 ### Bring Your Own Keys — Unthrottled, free
 Plug in your own **Anthropic Claude**, **OpenAI**, **DeepSeek**, **Qwen**, or **Kimi K3** API key — or point Freebird at any OpenAI-compatible **Custom Provider** (OpenRouter, Together, self-hosted, etc.). Direct-to-LLM speed, total data privacy, no middleman quotas — free for everyone, since the calls never touch Freebird's servers. DeepSeek in particular is worth a look even if cost isn't a concern: it scores higher than GPT-4o on coding benchmarks and runs about $0.20/million tokens.
