@@ -21,11 +21,35 @@ export const ANTHROPIC_MODEL_CANDIDATES = [
 ];
 
 // Pro "premium" Agent-mode requests (metered monthly — see api/chat.js).
-// Sonnet 5 rejects `temperature` and thinks by default, so callers must build
-// a separate request body rather than reuse the Haiku one.
+// Sonnet rejects `temperature` and always thinks, so callers must build a
+// separate request body rather than reuse the Haiku one. Sonnet 5.6 costs the
+// same as Sonnet 5 but half as much for cached text.
 export const SONNET_MODEL_CANDIDATES = [
+    'claude-sonnet-5-6',
     'claude-sonnet-5'
 ];
+
+// Sonnet 5.6 can refuse security work that Sonnet 5 answers. After a refusal,
+// api/chat.js asks this model instead, and keeps the licence on it for an hour.
+export const SONNET_AFTER_REFUSAL = ['claude-sonnet-5'];
+export const REFUSAL_STICKY_SECONDS = 60 * 60;
+
+/**
+ * Marks the end of the conversation as cacheable, so the next step of the same
+ * agent run reads everything up to here at the cached price. Earlier messages
+ * are left exactly as they were: any difference would lose the discount.
+ */
+export function cacheConversation(messages) {
+    const last = messages.at(-1);
+    if (!last) return messages;
+    const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
+    const end = Array.isArray(blocks) ? blocks.at(-1) : null;
+    if (!end || (end.type === 'text' && !end.text?.trim())) return messages; // empty text can't be cached
+    return [
+        ...messages.slice(0, -1),
+        { ...last, content: [...blocks.slice(0, -1), { ...end, cache_control: { type: 'ephemeral' } }] }
+    ];
+}
 
 /**
  * Tries each candidate model in order until one returns an ok response.

@@ -24,14 +24,14 @@ import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
 import { templateHaikuDailyLimit } from '../lib/templateWelcome.js';
 import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/geminiModel.js';
 import { geminiChunkText, GEMINI_THINKING_HEADROOM } from '../lib/geminiText.js';
-import { fetchAnthropicWithFallback, anthropicConfigured, SONNET_MODEL_CANDIDATES } from '../lib/anthropicModel.js';
+import { fetchAnthropicWithFallback, anthropicConfigured, cacheConversation, SONNET_MODEL_CANDIDATES, SONNET_AFTER_REFUSAL, REFUSAL_STICKY_SECONDS } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { textOnlyContent } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
 import { fimConfig, fimComplete, inRollout, splitAtCursor } from '../lib/fim.js';
 import { createReplyStream, readWithIdleLimit } from '../lib/streamProtocol.js';
 import { reserveAgentTrial, refundAgentTrial, AGENT_TRIAL_MAX_TOKENS } from '../lib/agentTrial.js';
-import { createUsageTracker, usageAudience, modelFamily, recordUsage } from '../lib/usageStats.js';
+import { createUsageTracker, usageAudience, modelFamily, priceFamily, recordUsage } from '../lib/usageStats.js';
 
 const redis = Redis.fromEnv();
 
@@ -69,7 +69,7 @@ const REQUIRE_AUTH = process.env.REQUIRE_AUTH === 'true';
 const GLOBAL_DAILY_LIMIT = parseInt(process.env.GLOBAL_DAILY_LIMIT || '0', 10);
 const COMPLETION_GLOBAL_DAILY_LIMIT = parseInt(process.env.COMPLETION_GLOBAL_DAILY_LIMIT || '0', 10);
 
-// Premium Agent-mode requests on Claude Sonnet 5, metered per licence per
+// Premium Agent-mode requests on Claude Sonnet, metered per licence per
 // calendar month (UTC). Counted per model request, not per task: one Agent-mode
 // task is typically 4-5 requests, and at ~$0.04/request (Sonnet 5, $2/$10 per
 // MTok, cached system prompt) 100 requests is a worst case of ~$4 of the $10
@@ -212,9 +212,15 @@ async function handleChat(req, res, early) {
     const premiumKey = normalizedLicenseKey ? `premium:${normalizedLicenseKey}:${new Date().toISOString().slice(0, 7)}` : null;
     let premiumReserved = false;
     let premiumRemaining = null;
+    let sonnetBody = null, sonnetModels = SONNET_MODEL_CANDIDATES;
+    const refusedKey = `sonnet-refused:${normalizedLicenseKey}`;
     if (unmetered && premium === true && isTabCompletion !== true && premiumLimit > 0 && anthropicConfigured()) {
         try {
-            const { count, blocked } = await reserveSingleCounter(redis, premiumKey, premiumLimit, PREMIUM_TTL);
+            const [{ count, blocked }, refusedRecently] = await Promise.all([
+                reserveSingleCounter(redis, premiumKey, premiumLimit, PREMIUM_TTL),
+                redis.get(refusedKey).catch(() => null)
+            ]);
+            if (refusedRecently) sonnetModels = SONNET_AFTER_REFUSAL;
             premiumReserved = !blocked;
             premiumRemaining = blocked ? 0 : Math.max(0, premiumLimit - count);
         } catch (err) {
@@ -455,17 +461,20 @@ async function handleChat(req, res, early) {
         let upstream, modelUsed, provider;
 
         if (premiumReserved) {
-            // Separate body: Sonnet 5 rejects `temperature`, and effort bounds
+            // Separate body: Sonnet rejects `temperature`, and effort bounds
             // how much it spends thinking (thinking is on by default).
-            const sonnetBody = {
+            const effort = SONNET_EFFORTS.includes(requestedEffort) ? requestedEffort : 'medium';
+            sonnetBody = {
                 max_tokens: Math.max(Number(maxTokens) || 0, SONNET_MIN_MAX_TOKENS),
                 stream: true,
-                output_config: { effort: SONNET_EFFORTS.includes(requestedEffort) ? requestedEffort : 'medium' },
-                messages: anthropicMessages,
+                output_config: { effort },
+                // Each step resends the whole conversation, so cache it for the next one. A change of effort
+                // discards that cache, and only the first step of a run asks for more than 'low'.
+                messages: effort === 'low' ? cacheConversation(anthropicMessages) : anthropicMessages,
                 ...(anthropicBody.system && { system: anthropicBody.system })
             };
             try {
-                const result = await withConnectTimeout(90_000, signal => fetchAnthropicWithFallback(sonnetBody, { signal }, SONNET_MODEL_CANDIDATES));
+                const result = await withConnectTimeout(90_000, signal => fetchAnthropicWithFallback(sonnetBody, { signal }, sonnetModels));
                 if (result.response.ok) {
                     upstream = result.response;
                     modelUsed = result.modelUsed;
@@ -579,16 +588,17 @@ async function handleChat(req, res, early) {
         if (isCompletion) {
             res.setHeader('Server-Timing', `checks;dur=${marks.beforeUpstream}, model;dur=${marks.model ?? marks.upstreamHeaders - marks.beforeUpstream}, total;dur=${marks.upstreamHeaders}`);
         }
-        const reader  = upstream.body.getReader();
-        const splitter = createLineSplitter(); // see lib/sseLines.js for why chunks aren't parsed in isolation
+        let reader   = upstream.body.getReader();
+        let splitter = createLineSplitter(); // see lib/sseLines.js for why chunks aren't parsed in isolation
 
         // SSE lines look like: "data: {...}\n\n".
         // Anthropic token usage (incl. prompt-cache reads/writes) rides on the
         // message_start / message_delta events — collected here, recorded below.
-        const usageTracker = createUsageTracker();
+        let usageTracker = createUsageTracker();
+        const usages = [{ tracker: usageTracker, model: modelUsed }];
 
         reply = createReplyStream(res, streamProtocol === 2);
-        let providerFailed = false, sawMessageStop = false, clientGone = false;
+        let providerFailed = false, sawMessageStop = false, clientGone = false, refused = false, wroteText = false;
         // The user pressed Stop or closed the window: stop paying for an answer nobody will read.
         res.on?.('close', () => {
             if (res.writableFinished) return;
@@ -611,22 +621,44 @@ async function handleChat(req, res, early) {
                     return;
                 }
                 if (parsed?.type === 'message_stop') sawMessageStop = true;
+                if (parsed?.type === 'message_delta' && parsed.delta?.stop_reason === 'refusal') refused = true;
                 // Gemini: all non-thought parts of candidates[0].content (see lib/geminiText.js)
                 // Anthropic: content_block_delta events carry delta.text
                 const text = provider === 'anthropic'
                     ? (parsed?.type === 'content_block_delta' ? parsed?.delta?.text : undefined)
                     : geminiChunkText(parsed);
-                if (text) reply.write(text);
+                if (text) { wroteText = true; reply.write(text); }
             } catch { /* skip malformed SSE lines */ }
         };
 
-        try {
+        const readAnswer = async () => {
             while (true) {
                 const { done, value } = await readWithIdleLimit(reader, PROVIDER_IDLE_MS);
                 if (done) break;
                 splitter.push(value).forEach(handleLine);
             }
             splitter.flush().forEach(handleLine);
+        };
+
+        try {
+            await readAnswer();
+            if (refused && priceFamily(modelUsed) === 'sonnet-5-6' && !clientGone) {
+                console.warn('Sonnet 5.6 refused a request, using Sonnet 5 for the next hour');
+                await redis.set(refusedKey, 1, { ex: REFUSAL_STICKY_SECONDS }).catch(() => {});
+                if (wroteText) {
+                    providerFailed = true; // the extension sends the step again, and it goes to Sonnet 5
+                } else {
+                    const retry = await withConnectTimeout(90_000, signal => fetchAnthropicWithFallback(sonnetBody, { signal }, SONNET_AFTER_REFUSAL));
+                    if (!retry.response.ok) throw new Error(`Sonnet 5 returned ${retry.response.status} after a refusal`);
+                    modelUsed = retry.modelUsed;
+                    reader = retry.response.body.getReader();
+                    splitter = createLineSplitter();
+                    usageTracker = createUsageTracker();
+                    usages.push({ tracker: usageTracker, model: modelUsed });
+                    sawMessageStop = false;
+                    await readAnswer();
+                }
+            }
             // Anthropic always closes an answer with message_stop. Without it, the answer was cut off.
             if (provider === 'anthropic' && !sawMessageStop) providerFailed = true;
         } catch (err) {
@@ -646,11 +678,11 @@ async function handleChat(req, res, early) {
         // Awaited before res.end(): on a serverless runtime, work started after
         // the response closes can be frozen mid-flight. recordUsage never throws.
         if (provider === 'anthropic') {
-            await recordUsage(redis, today, usageTracker.snapshot(), {
+            await Promise.all(usages.map(({ tracker, model }) => recordUsage(redis, today, tracker.snapshot(), {
                 audience: usageAudience({ agentTrialReserved, unmetered, licensePlan, templateHaikuEligible, premiumReserved }),
                 kind:     isCompletion ? 'completion' : 'chat',
-                family:   modelFamily(modelUsed)
-            });
+                family:   priceFamily(model)
+            })));
         }
 
         await monitoring;
