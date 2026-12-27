@@ -5,7 +5,6 @@ import * as https from 'https';
 import * as http from 'http';
 import * as dns from 'dns';
 import * as net from 'net';
-import { execFile } from 'child_process';
 import { runShell } from '../util/runShell';
 import { GitService } from '../git/service';
 import { previewHtmlFile, previewHtmlFileWithRaster } from './preview';
@@ -16,7 +15,8 @@ import { lookupReference, listTopics, sizeSummary } from '../architecture/refere
 import { ToolSchema } from '../ai/provider';
 import { searchCodebaseSemantic } from '../index/indexer';
 import * as checkpoint from './checkpoint';
-import { isPathIgnored, ignoreBlockMessage } from './ignoreCheck';
+import { isPathIgnored, ignoreFilter, ignoreBlockMessage } from './ignoreCheck';
+import { findWorkspaceFiles, normalizePattern, searchFileContents } from './search';
 import { isSpecialDocument, readDocument, looksBinary } from './documents';
 import { buildPptx, DeckSpec, SlideSpec } from './pptx';
 import { appendProjectMemory } from './memory';
@@ -413,15 +413,13 @@ export function initWorkspaceTreeCache(context: vscode.ExtensionContext): void {
 export async function getWorkspaceTree(): Promise<string> {
     if (_workspaceTreeCache !== null) return _workspaceTreeCache;
     try {
-        const uris = await vscode.workspace.findFiles(
-            '**/*',
-            '{**/node_modules/**,**/.git/**,**/dist/**,**/out/**,**/build/**}',
-            500
-        );
+        const { files: uris, ended } = await findWorkspaceFiles('**/*', 500, { timeoutMs: 10_000 });
+        if (ended !== 'done') return ''; // start without the file list rather than keep the user waiting
         const root = getWorkspaceRoot();
+        const ignored = ignoreFilter(root);
         _workspaceTreeCache = uris
             .map(u => vscode.workspace.asRelativePath(u))
-            .filter(p => !p.startsWith('.') && !isPathIgnored(root, p))
+            .filter(p => !p.startsWith('.') && !ignored(p))
             .sort()
             .join('\n');
         return _workspaceTreeCache;
@@ -432,9 +430,7 @@ export async function getWorkspaceTree(): Promise<string> {
 
 // ── Tool execution ─────────────────────────────────────────────────────────
 
-const EXCLUDE_GLOB = '{**/node_modules/**,**/.git/**,**/dist/**,**/out/**,**/build/**}';
 const MAX_READ_CHARS = 50_000;
-const MAX_SEARCH_MATCHES = 200;
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
 const COMMAND_TIMEOUT_MS = 60_000;
 const MAX_FETCH_URL_CHARS = 8_000;
@@ -479,8 +475,8 @@ export async function executeToolCall(
     try {
         switch (tool.action) {
             case 'read_file':      return await readFileTool(tool);
-            case 'list_files':     return await listFilesTool(tool);
-            case 'search_code':    return await searchCodeTool(tool);
+            case 'list_files':     return await listFilesTool(tool, signal);
+            case 'search_code':    return await searchCodeTool(tool, signal);
             case 'search_codebase_semantic': return await searchCodebaseSemanticTool(tool, context, sessionId);
             case 'fetch_url':      return await fetchUrlTool(tool);
             case 'write_file':     return await writeFileTool(tool, onApprovalNeeded, turnId);
@@ -547,64 +543,35 @@ async function readFileTool(tool: ToolCall): Promise<ToolResult> {
     return { success: true, output: truncate(content, MAX_READ_CHARS) };
 }
 
-async function listFilesTool(tool: ToolCall): Promise<ToolResult> {
-    const pattern = String(tool.pattern ?? '**/*');
-    const uris = await vscode.workspace.findFiles(pattern, EXCLUDE_GLOB, 500);
+const MAX_LISTED_FILES = 500;
+
+async function listFilesTool(tool: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
     const root = getWorkspaceRoot();
+    const pattern = normalizePattern(String(tool.pattern ?? '**/*'), root);
+    const { files: uris, ended } = await findWorkspaceFiles(pattern, MAX_LISTED_FILES, { signal });
+    if (ended !== 'done') return searchEndedEarly(ended);
+    const ignored = ignoreFilter(root);
     const files = uris
         .map(u => vscode.workspace.asRelativePath(u))
-        .filter(f => !isPathIgnored(root, f))
+        .filter(f => !ignored(f))
         .sort();
-    return { success: true, output: files.length ? files.join('\n') : 'No files matched.' };
+    if (!files.length) return { success: true, output: `No files matched ${pattern}.` };
+    const more = uris.length >= MAX_LISTED_FILES ? `\n… (stopped at ${MAX_LISTED_FILES} files; use a narrower pattern to see others)` : '';
+    return { success: true, output: files.join('\n') + more };
 }
 
-async function searchCodeTool(tool: ToolCall): Promise<ToolResult> {
+function searchEndedEarly(ended: 'timeout' | 'stopped'): ToolResult {
+    if (ended === 'stopped') return { success: false, output: 'Stopped by the user.' };
+    return { success: false, failure: 'timeout', output: 'The search took too long and was stopped. Search a smaller part of the project, for example "src/**/*.ts", or a more specific name.' };
+}
+
+async function searchCodeTool(tool: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
     const query = String(tool.query ?? '');
     if (!query) return { success: false, output: 'search_code requires "query".' };
-
-    const filePattern = String(tool.filePattern ?? '**/*');
-
-    // Try VS Code's built-in text search first (uses ripgrep under the hood)
-    try {
-        const results = await ripgrepSearch(query, filePattern);
-        if (results !== null) return { success: true, output: results };
-    } catch { /* fall through to manual search */ }
-
-    // Fallback: manual file-by-file search with regex support
-    const uris = await vscode.workspace.findFiles(filePattern, EXCLUDE_GLOB, 1000);
-    const searchRoot = getWorkspaceRoot();
-    let regex: RegExp;
-    try {
-        regex = new RegExp(query, 'g');
-    } catch {
-        regex = new RegExp(escapeRegex(query), 'g');
-    }
-
-    const matches: string[] = [];
-    for (const uri of uris) {
-        if (matches.length >= MAX_SEARCH_MATCHES) break;
-
-        const rel = vscode.workspace.asRelativePath(uri);
-        if (isPathIgnored(searchRoot, rel)) continue;
-
-        let text: string;
-        try {
-            text = fs.readFileSync(uri.fsPath, 'utf8');
-        } catch {
-            continue;
-        }
-        if (text.includes('\0')) continue;
-
-        const lines = text.split('\n');
-        for (let i = 0; i < lines.length && matches.length < MAX_SEARCH_MATCHES; i++) {
-            if (regex.test(lines[i])) {
-                matches.push(`${rel}:${i + 1}: ${lines[i].trim()}`);
-            }
-            regex.lastIndex = 0;
-        }
-    }
-
-    return { success: true, output: matches.length ? matches.join('\n') : 'No matches found.' };
+    const { lines, ended } = await searchFileContents(getWorkspaceRoot(), query, String(tool.filePattern ?? '**/*'), { signal });
+    if (ended !== 'done' && (ended === 'stopped' || !lines.length)) return searchEndedEarly(ended);
+    const note = ended === 'timeout' ? '\n(The search was stopped at the time limit, so there may be more.)' : '';
+    return { success: true, output: lines.length ? truncate(lines.join('\n'), MAX_TOOL_OUTPUT_CHARS) + note : 'No matches found.' };
 }
 
 async function searchCodebaseSemanticTool(
@@ -626,41 +593,6 @@ async function searchCodebaseSemanticTool(
     ).join('\n\n---\n\n');
 
     return { success: true, output: formatted };
-}
-
-async function ripgrepSearch(query: string, filePattern: string): Promise<string | null> {
-    const root = getWorkspaceRoot();
-    return new Promise<string | null>((resolve) => {
-        // execFile with an argument array — never goes through a shell, so
-        // query/filePattern can't break out via $(), backticks, ;, &&, etc.
-        // no matter what characters they contain (previously built a shell
-        // string with only double-quotes escaped, which a crafted filePattern
-        // could break out of entirely).
-        const args = ['--line-number', '--max-count', '200', '--no-heading', '--color', 'never'];
-        if (filePattern !== '**/*') args.push('--glob', filePattern);
-        args.push('--', query);
-
-        execFile('rg', args, { cwd: root, timeout: 10_000, maxBuffer: 512 * 1024 },
-            (err, stdout) => {
-                if (err && !stdout) { resolve(null); return; }
-                // Ripgrep already respects .gitignore itself by default, but not
-                // the ALWAYS_EXCLUDE safety list or a custom .freebirdignore —
-                // post-filter through the same check used everywhere else so
-                // there's one source of truth instead of building a second
-                // --glob-based exclusion mechanism just for this path.
-                const lines = stdout.trim().split('\n').filter(line => {
-                    const match = /^(.*?):\d+:/.exec(line);
-                    return !match || !isPathIgnored(root, match[1]);
-                });
-                const output = lines.join('\n').trim();
-                resolve(output ? truncate(output, MAX_TOOL_OUTPUT_CHARS) : 'No matches found.');
-            }
-        );
-    });
-}
-
-function escapeRegex(s: string): string {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // ── fetch_url ─────────────────────────────────────────────────────────────
