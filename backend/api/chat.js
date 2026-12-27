@@ -188,6 +188,7 @@ async function handleChat(req, res, early) {
     // either plan skips every limit below.
     let unmetered = false;
     let licensePlan = null;
+    let customPremiumLimit = null; // set on gift licences, see scripts/gift-pro.js
     // A pasted key, or else the licence linked to the signed-in GitHub account (lib/licenseResolve.js).
     const normalizedLicenseKey = await resolveLicenseKey(redis, { licenseKey, authToken });
     if (normalizedLicenseKey) {
@@ -196,6 +197,7 @@ async function handleChat(req, res, early) {
             if (isLicenseActive(license)) {
                 unmetered = true;
                 licensePlan = license.plan;
+                if (Number.isInteger(license.premiumLimit) && license.premiumLimit > 0) customPremiumLimit = license.premiumLimit;
             }
         } catch (err) {
             console.error('License lookup error (chat):', err);
@@ -206,7 +208,7 @@ async function handleChat(req, res, early) {
     // ── Premium (Sonnet) allowance ─────────────────────────────────────────────
     // Only the Agent-mode loop sends premium:true. Spoofing it can only spend
     // the caller's own monthly allowance, so it isn't a security boundary.
-    const premiumLimit = PREMIUM_MONTHLY_LIMITS[licensePlan] ?? 0;
+    const premiumLimit = customPremiumLimit ?? PREMIUM_MONTHLY_LIMITS[licensePlan] ?? 0;
     const premiumKey = normalizedLicenseKey ? `premium:${normalizedLicenseKey}:${new Date().toISOString().slice(0, 7)}` : null;
     let premiumReserved = false;
     let premiumRemaining = null;
