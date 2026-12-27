@@ -44,7 +44,7 @@ async function run() {
         if (process.platform !== 'win32') {
             suite('search — a search program that never answers');
             const bin = path.join(ws, 'bin'); fs.mkdirSync(bin);
-            fs.writeFileSync(path.join(bin, 'rg'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+            fs.writeFileSync(path.join(bin, 'rg'), '#!/bin/sh\nexec /bin/sleep 30\n', { mode: 0o755 });
             process.env.PATH = bin + path.delimiter + saved.path;
             const [r, ms] = await timed(searchFileContents(ws, 'add', '**/*', { timeoutMs: 400 }));
             check('is ended at the time limit', r.ended === 'timeout' && ms < 2000);
