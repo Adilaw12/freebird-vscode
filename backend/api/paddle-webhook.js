@@ -12,6 +12,7 @@
 import { Redis } from '@upstash/redis';
 import { verifyPaddleSignature } from '../lib/paddleSignature.js';
 import { processPaddleEvent } from '../lib/paddleProcess.js';
+import { maskKey } from '../lib/maskKey.js';
 
 const redis = Redis.fromEnv();
 
@@ -83,7 +84,7 @@ export default async function handler(req, res) {
 
     try {
         const result = await processPaddleEvent(event, { redis, fetchEmail, countDaily });
-        if (result.outcome === 'applied') console.log(`Paddle ${event.event_type} applied -> ${result.key}`);
+        if (result.outcome === 'applied') console.log(`Paddle ${event.event_type} applied: licence ${maskKey(result.key)}`);
         else console.log(`Paddle ${event.event_type}: ${result.outcome}`);
     } catch (err) {
         console.error(`Paddle webhook error for ${event.event_type}:`, err);

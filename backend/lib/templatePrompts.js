@@ -11,19 +11,13 @@ let cache = null; // { prompts, ts }
 const usable = p => p && typeof p === 'object' && !Array.isArray(p) && Object.keys(p).length > 0;
 
 /**
- * The prompts, read from Redis. If the key doesn't exist yet and `seed` is
- * given, it is written once (never over an existing value) and read back, so
- * what is returned has always really come from the store.
+ * The prompts, read from Redis.
  * A failed read reuses the last good copy; with none, it throws.
  */
-export async function loadTemplatePrompts(redis, seed = null, now = Date.now()) {
+export async function loadTemplatePrompts(redis, now = Date.now()) {
     if (cache && now - cache.ts < CACHE_MS) return cache.prompts;
     try {
-        let prompts = await redis.get(PROMPTS_KEY);
-        if (!usable(prompts) && usable(seed)) {
-            await redis.set(PROMPTS_KEY, seed, { nx: true });
-            prompts = await redis.get(PROMPTS_KEY);
-        }
+        const prompts = await redis.get(PROMPTS_KEY);
         if (!usable(prompts)) throw new Error(`${PROMPTS_KEY} is missing or empty`);
         cache = { prompts, ts: now };
         return prompts;
