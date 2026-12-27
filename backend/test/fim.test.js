@@ -10,6 +10,10 @@ check('partway through a line, only that line is kept', cleanCompletion('x = 1\n
 check('a closing bracket after the cursor still allows several lines', cleanCompletion('a,\n  b', 'f(', ')\n') === 'a,\n  b');
 check('code already after the cursor is not repeated', cleanCompletion('foo();\nreturn bar;', '  ', '\n  return bar;\n}') === 'foo();');
 check('a bracket already there is not doubled', cleanCompletion('name)', 'log(', ')') === 'name');
+check('a closing brace already in the file is not doubled', cleanCompletion('a + b;\n}', '  return ', '\n}\n') === 'a + b;');
+check('nor several of them', cleanCompletion('x();\n  }\n});', '', '\n  }\n});\n') === 'x();');
+check('a complete nested block keeps its own brace', cleanCompletion('if (x) {\n  y();\n}', '', '\n}') === 'if (x) {\n  y();\n}');
+check('a brace inside a string does not count', cleanCompletion('log("{");\n}', '', '\n}') === 'log("{");');
 check('stops at a blank line', cleanCompletion('a();\n\nfunction next() {', '', '\n') === 'a();');
 check('leading newline and indentation survive', cleanCompletion('\n    return x;', '{', '\n}') === '\n    return x;');
 check('off without a key', fimConfig({}) === null);
@@ -39,7 +43,7 @@ const ask = async (extra = {}) => {
     const res = { headersSent: false, setHeader(k, v) { headers[k] = v; }, status() { return this; }, json() { return this; }, write(t) { text += t; }, end() {} };
     await handler({ method: 'POST', headers: {}, body: { sessionId: 's', isTabCompletion: true,
         messages: [{ role: 'system', content: 'x' }, { role: 'user', content: 'File: a.js (javascript)\n\nadd(<CURSOR>)\n' }], ...extra } }, res);
-    return { text, model: headers['X-Model-Used'] };
+    return { text, model: headers['X-Model-Used'], timing: headers['Server-Timing'] };
 };
 const alive = setInterval(() => {}, 1000); // AbortSignal.timeout alone doesn't keep Node running
 const err = console.error, log = console.log; console.error = () => {}; console.log = (...a) => { if (a[0] !== 'chat-timing') log(...a); };
@@ -50,6 +54,7 @@ check('at 0% nothing changes', r.text === 'from gemini' && sent === null);
 process.env.FIM_ROLLOUT_PERCENT = '100';
 fimReply = good(); r = await ask();
 check('in the rollout, the FIM model answers', r.text === '1, 2' && r.model === 'Qwen3-Coder' && geminiCalls === 0);
+check('the caller can see where the time went', /^checks;dur=\d+, model;dur=\d+$/.test(r.timing));
 check('it gets the FIM prompt', sent.prompt === '<|fim_prefix|>add(<|fim_suffix|>)\n<|fim_middle|>' && sent.temperature === 0);
 fimReply = new Response('no', { status: 500 }); r = await ask();
 check('an error falls back to Gemini', r.text === 'from gemini');
