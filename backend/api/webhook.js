@@ -1,6 +1,7 @@
 import Stripe from 'stripe';
 import { Redis } from '@upstash/redis';
 import { generateKey } from '../lib/keygen.js';
+import { maskKey } from '../lib/maskKey.js';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const redis  = Redis.fromEnv();
@@ -152,7 +153,7 @@ export default async function handler(req, res) {
                     await redis.expire(countryFunnelKey, 90 * 24 * 60 * 60).catch(() => {});
                 }
 
-                console.log(`Freebird ${plan} activated: ${email} → ${key}`);
+                console.log(`Freebird ${plan} activated: licence ${maskKey(key)}`);
                 break;
             }
 
@@ -175,7 +176,7 @@ export default async function handler(req, res) {
                     ...(newStatus === 'past_due' && { pastDueSince: pastDueSince ?? now }),
                     updatedAt: now
                 });
-                console.log(`Subscription updated for ${license.email}: ${newStatus}`);
+                console.log(`Subscription updated for licence ${maskKey(license.key)}: ${newStatus}`);
                 break;
             }
 
@@ -213,7 +214,7 @@ export default async function handler(req, res) {
                 }
 
                 await countDaily('subscription_cancelled');
-                console.log(`Subscription cancelled for ${license.email}`);
+                console.log(`Subscription cancelled for licence ${maskKey(license.key)}`);
                 break;
             }
 
@@ -233,7 +234,7 @@ export default async function handler(req, res) {
                     updatedAt: now
                 });
                 await countDaily('payment_failed');
-                console.log(`Payment failed for ${license.email}`);
+                console.log(`Payment failed for licence ${maskKey(license.key)}`);
                 break;
             }
 
@@ -256,7 +257,7 @@ export default async function handler(req, res) {
                     updatedAt: new Date().toISOString()
                 });
                 await countDaily('subscription_renewed');
-                console.log(`Subscription renewed for ${license.email}`);
+                console.log(`Subscription renewed for licence ${maskKey(license.key)}`);
                 break;
             }
 

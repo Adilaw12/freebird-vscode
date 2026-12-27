@@ -9,6 +9,7 @@
 // is only ever taken from a link token we signed, never from plain custom data.
 
 import { generateKey } from './keygen.js';
+import { maskKey } from './maskKey.js';
 import { verifyLinkToken } from './linkToken.js';
 import { githubLicenseKey } from './licenseResolve.js';
 import { applySubscriptionEvent, deriveLicense, planForPriceId, pricesFromEnv } from './paddleLicense.js';
@@ -129,7 +130,7 @@ export async function processPaddleEvent(event, deps) {
             if (link.login) updated.githubLogin = link.login;
             await redis.set(githubLicenseKey(githubId), key);
         } else {
-            console.error(`Paddle: GitHub id ${githubId} is already linked to another licence; purchase ${key} left unlinked`);
+            console.error(`Paddle: a GitHub account is already linked to another licence; purchase ${maskKey(key)} left unlinked`);
             await countDaily('github_link_conflict');
         }
     }

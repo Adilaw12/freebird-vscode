@@ -27,6 +27,10 @@ function check(label, cond) {
 // In-memory Redis stand-in, keyed exactly like the real store (`license:KEY`).
 let store = new Map();
 
+// Prompt text lives in Redis, not in the repository, so the tests supply their own.
+const { TEMPLATE_CATALOG } = await import('../lib/templateCatalog.js');
+const PROMPTS = Object.fromEntries(TEMPLATE_CATALOG.map(t => [t.id, `Text for ${t.id}`]));
+
 globalThis.fetch = async (url, opts) => {
     if (!url.endsWith('/pipeline')) {
         return new Response(JSON.stringify({ error: 'unexpected non-pipeline request in mock' }), { status: 500 });
@@ -34,12 +38,8 @@ globalThis.fetch = async (url, opts) => {
     const commands = JSON.parse(opts.body); // e.g. [["get","license:FB-..."]]
     const results = commands.map(cmd => {
         const [op, key] = cmd;
-        if (op === 'set') {
-            if (!(cmd.includes('nx') && store.has(key))) store.set(key, JSON.parse(cmd[2]));
-            return { result: Buffer.from('OK').toString('base64') };
-        }
         if (op !== 'get') return { result: null, error: `mock does not support ${op}` };
-        const value = store.get(key);
+        const value = key === 'templates:prompts' ? PROMPTS : store.get(key);
         if (value === undefined) return { result: null };
         return { result: Buffer.from(JSON.stringify(value)).toString('base64') };
     });

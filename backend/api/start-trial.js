@@ -10,6 +10,7 @@
 
 import { Redis } from '@upstash/redis';
 import { generateKey } from '../lib/keygen.js';
+import { maskKey } from '../lib/maskKey.js';
 
 // Same shape the extension checks (see isValidEmail in src/license/validator.ts).
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -103,6 +104,6 @@ export default async function handler(req, res) {
         return res.status(500).json({ error: 'Could not create trial. Please try again.' });
     }
 
-    console.log(`Freebird trial started: machine ${safeMachineId} -> ${key}`);
+    console.log(`Freebird trial started: licence ${maskKey(key)}`);
     return res.status(200).json({ key, trialEndsAt });
 }

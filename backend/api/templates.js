@@ -72,15 +72,11 @@ export default async function handler(req, res) {
     }
     const unlocked = entitled || welcomeEndsAt !== null;
 
-    // Temporary: copies the prompts into Redis on first use. Removed, along with
-    // the text in templateCatalog.js, once the live store is confirmed.
-    const seed = Object.fromEntries(TEMPLATE_CATALOG.filter(t => t.prompt).map(t => [t.id, t.prompt]));
-
     // Loaded for locked callers too, so the header below reports the store's
     // health without needing a licence. The text itself is never sent to them.
     let prompts = null;
     try {
-        prompts = await loadTemplatePrompts(redis, seed);
+        prompts = await loadTemplatePrompts(redis);
     } catch (err) {
         console.error('Template prompts unavailable:', err);
     }
@@ -92,7 +88,7 @@ export default async function handler(req, res) {
 
     const templates = TEMPLATE_CATALOG
         .filter(t => !unlocked || prompts[t.id])
-        .map(({ prompt: _omit, ...meta }) =>
+        .map(meta =>
             unlocked ? { ...meta, locked: false, prompt: prompts[meta.id] } : { ...meta, locked: true }
         );
 

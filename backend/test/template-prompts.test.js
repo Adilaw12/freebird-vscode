@@ -11,20 +11,21 @@ const fake = (init = {}) => {
 };
 const throws = async f => { try { await f(); return false; } catch { return true; } };
 
-let r = fake();
-check('an empty store is filled from the seed', (await loadTemplatePrompts(r, { a: 'one' })).a === 'one' && r.data[PROMPTS_KEY].a === 'one');
-resetTemplatePromptCache(); r = fake({ [PROMPTS_KEY]: { a: 'edited' } });
-check('an existing store is never overwritten by the seed', (await loadTemplatePrompts(r, { a: 'one' })).a === 'edited');
+let r = fake({ [PROMPTS_KEY]: { a: 'edited' } });
+check('prompts are read from the store', (await loadTemplatePrompts(r)).a === 'edited');
 const reads = r.reads; await loadTemplatePrompts(r);
 check('cached between requests', r.reads === reads);
 r.down = true;
-check('an outage reuses the last good copy', (await loadTemplatePrompts(r, null, Date.now() + 3_600_000)).a === 'edited');
+check('an outage reuses the last good copy', (await loadTemplatePrompts(r, Date.now() + 3_600_000)).a === 'edited');
 resetTemplatePromptCache();
 check('an outage with no copy throws', await throws(() => loadTemplatePrompts(r)));
-check('an empty store with no seed throws', await throws(() => loadTemplatePrompts(fake())));
+check('an empty store throws', await throws(() => loadTemplatePrompts(fake())));
 
 // The real endpoint.
-const store = new Map([['license:FB-AAAA-AAAA-AAAA-AAAA', { status: 'active', plan: 'pro' }]]);
+const { TEMPLATE_CATALOG } = await import('../lib/templateCatalog.js');
+check('no prompt text in this public repository', TEMPLATE_CATALOG.length === 35 && TEMPLATE_CATALOG.every(t => !('prompt' in t)));
+const texts = Object.fromEntries(TEMPLATE_CATALOG.map(t => [t.id, `Text for ${t.id}. `.repeat(20)]));
+const store = new Map([[PROMPTS_KEY, texts], ['license:FB-AAAA-AAAA-AAAA-AAAA', { status: 'active', plan: 'pro' }]]);
 let down = false;
 globalThis.fetch = async (url, opts) => {
     const body = JSON.parse(opts.body), many = Array.isArray(body[0]);
