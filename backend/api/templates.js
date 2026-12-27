@@ -8,6 +8,7 @@
 import { Redis } from '@upstash/redis';
 import { hasTemplateLibraryAccess } from '../lib/license.js';
 import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
+import { loadTemplatePrompts } from '../lib/templatePrompts.js';
 import { getWelcomeEndsAt } from '../lib/templateWelcome.js';
 import { resolveLicenseKey } from '../lib/licenseResolve.js';
 
@@ -71,9 +72,29 @@ export default async function handler(req, res) {
     }
     const unlocked = entitled || welcomeEndsAt !== null;
 
-    const templates = TEMPLATE_CATALOG.map(({ prompt, ...meta }) =>
-        unlocked ? { ...meta, locked: false, prompt } : { ...meta, locked: true }
-    );
+    // Temporary: copies the prompts into Redis on first use. Removed, along with
+    // the text in templateCatalog.js, once the live store is confirmed.
+    const seed = Object.fromEntries(TEMPLATE_CATALOG.filter(t => t.prompt).map(t => [t.id, t.prompt]));
+
+    // Loaded for locked callers too, so the header below reports the store's
+    // health without needing a licence. The text itself is never sent to them.
+    let prompts = null;
+    try {
+        prompts = await loadTemplatePrompts(redis, seed);
+    } catch (err) {
+        console.error('Template prompts unavailable:', err);
+    }
+    res.setHeader('X-Template-Prompts', String(prompts ? TEMPLATE_CATALOG.filter(t => prompts[t.id]).length : 0));
+
+    // An error status makes the extension keep using its last good copy. A 200
+    // without prompts would overwrite that copy with nothing.
+    if (unlocked && !prompts) return res.status(503).json({ error: 'Templates are temporarily unavailable' });
+
+    const templates = TEMPLATE_CATALOG
+        .filter(t => !unlocked || prompts[t.id])
+        .map(({ prompt: _omit, ...meta }) =>
+            unlocked ? { ...meta, locked: false, prompt: prompts[meta.id] } : { ...meta, locked: true }
+        );
 
     // welcomeEndsAt lets the client show the countdown and, importantly, stop
     // serving its cached unlocked prompts the moment the window closes.
