@@ -74,6 +74,27 @@ console.log('\n--- first purchase ---');
     check('not double counted as subscribed', w.counts.pro_subscribed === 1);
 }
 
+console.log('\n--- regional price ---');
+{
+    const buy = async (total, price = 'pri_pm', currency = 'USD') => {
+        const w = mk();
+        const r = await processPaddleEvent(ev('transaction.completed', { id: 'txn_r', customer_id: 'ctm_r', subscription_id: 'sub_r', currency_code: currency, details: { totals: { total } }, items: [{ price: { id: price } }] }, 10), w.deps());
+        return (await w.redis.get(`license:${r.key}`)).premiumLimit;
+    };
+    check('US$6 sale gets 50 Sonnet steps', (await buy('600')) === 50);
+    check('US$6 plus tax gets 50', (await buy('696')) === 50);
+    check('full price keeps the default', (await buy('990')) === undefined);
+    check('a zero-value transaction is not a regional sale', (await buy('0')) === undefined);
+    check('another currency with the same number is not', (await buy('600', 'pri_pm', 'INR')) === undefined);
+    check('US$60 annual gets 50', (await buy('6000', 'pri_pa')) === 50);
+    check('full-price annual keeps the default', (await buy('9900', 'pri_pa')) === undefined);
+
+    const w = mk(); const d = w.deps();
+    const made = await processPaddleEvent(ev('subscription.created', { id: 'sub_l', status: 'active', customer_id: 'ctm_l', items: [{ price: { id: 'pri_pm' } }] }, 20), d);
+    await processPaddleEvent(ev('transaction.completed', { id: 'txn_l', customer_id: 'ctm_l', subscription_id: 'sub_l', currency_code: 'USD', details: { totals: { total: '600' } }, items: [{ price: { id: 'pri_pm' } }] }, 19), d);
+    check('limit applies when the transaction arrives late', (await w.redis.get(`license:${made.key}`)).premiumLimit === 50);
+}
+
 console.log('\n--- identity ---');
 {
     const w = mk(); const d = w.deps();

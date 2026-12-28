@@ -15,7 +15,7 @@ import { isLicenseActive, hasTemplateLibraryAccess, FREE_TEMPLATE_IDS } from '..
 import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
 import { templateHaikuDailyLimit } from '../lib/templateWelcome.js';
 import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/geminiModel.js';
-import { fetchAnthropicWithFallback, anthropicConfigured } from '../lib/anthropicModel.js';
+import { fetchAnthropicWithFallback, haikuSettings, anthropicConfigured } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { createLineSplitter } from '../lib/sseLines.js';
 
@@ -234,8 +234,7 @@ export default async function handler(req, res) {
     };
 
     const anthropicBody = {
-        max_tokens:  maxTokens,
-        temperature: 0.2,
+        ...haikuSettings(maxTokens),
         stream:      true,
         messages:    anthropicMessages,
         // Same caching rationale as chat.js — see that file for the full note.

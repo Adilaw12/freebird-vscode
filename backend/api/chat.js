@@ -24,7 +24,7 @@ import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
 import { templateHaikuDailyLimit } from '../lib/templateWelcome.js';
 import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/geminiModel.js';
 import { geminiChunkText, GEMINI_THINKING_HEADROOM } from '../lib/geminiText.js';
-import { fetchAnthropicWithFallback, anthropicConfigured, SONNET_MODEL_CANDIDATES } from '../lib/anthropicModel.js';
+import { fetchAnthropicWithFallback, haikuSettings, anthropicConfigured, SONNET_MODEL_CANDIDATES } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { textOnlyContent, withCacheBreakpoint } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
@@ -390,7 +390,7 @@ async function handleChat(req, res, early) {
     // NOTE: quota is only incremented AFTER a successful response so users
     // are never charged for failed requests.
     //
-    // Pro/Enterprise/trial (unmetered) traffic is routed to Claude Haiku 4.5 —
+    // Pro/Enterprise/trial (unmetered) traffic is routed to Claude Haiku —
     // cheaper and higher quality for coding than Gemini 3.6 Flash. Free tier
     // stays on Gemini. Both request bodies are built unconditionally (cheap)
     // so Gemini is ready as an immediate fallback if Anthropic is unreachable
@@ -432,8 +432,7 @@ async function handleChat(req, res, early) {
     const claudeMessages = premium === true ? withCacheBreakpoint(anthropicMessages) : anthropicMessages;
 
     const anthropicBody = {
-        max_tokens: maxTokens,
-        temperature: 0.2,
+        ...haikuSettings(maxTokens),
         stream: true,
         messages: claudeMessages,
         // Cached as one block: the whole system prompt (workspace tree, project
@@ -458,8 +457,8 @@ async function handleChat(req, res, early) {
         let upstream, modelUsed, provider;
 
         if (premiumReserved) {
-            // Separate body: Sonnet 5 rejects `temperature`, and effort bounds
-            // how much it spends thinking (thinking is on by default).
+            // Separate body: effort bounds how much Sonnet spends thinking
+            // (thinking is on by default).
             const sonnetBody = {
                 max_tokens: Math.max(Number(maxTokens) || 0, SONNET_MIN_MAX_TOKENS),
                 stream: true,
@@ -641,7 +640,7 @@ async function handleChat(req, res, early) {
         // "Failed requests are never charged" now covers answers lost partway too, for clients that retry them.
         // Older clients can't tell the answer was cut off, so nothing changes for them.
         if (providerFailed && !clientGone && streamProtocol === 2) {
-            if (premiumReserved && modelFamily(modelUsed) === 'sonnet') await redis.decr(premiumKey).catch(() => {});
+            if (premiumReserved && modelFamily(modelUsed).startsWith('sonnet')) await redis.decr(premiumKey).catch(() => {});
             else if (agentTrialReserved) await refundAgentTrial(redis, agentTrialKeys).catch(() => {});
             else if (!unmetered) await refundQuota(redis, quotaKeys).catch(() => {});
         }

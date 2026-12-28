@@ -50,9 +50,11 @@ export function usageAudience({ agentTrialReserved, unmetered, licensePlan, temp
     return premiumReserved ? 'paid' : 'other';
 }
 
-/** haiku | sonnet | other — pricing differs, so the model family is part of the key. */
+/** haiku55 | sonnet55 | haiku (4.5) | sonnet (5) | other — pricing differs, so it is part of the key. */
 export function modelFamily(modelUsed) {
     const m = String(modelUsed || '').toLowerCase();
+    if (m.includes('sonnet-5-5')) return 'sonnet55';
+    if (m.includes('haiku-5-5')) return 'haiku55';
     if (m.includes('sonnet')) return 'sonnet';
     if (m.includes('haiku')) return 'haiku';
     return 'other';
@@ -94,12 +96,13 @@ export async function recordUsage(redis, date, snapshot, dims, ttlSeconds = 90 *
     }
 }
 
-// Per-million-token prices (USD). Haiku 4.5 verified against the console bill
-// on 2026-10-05; Sonnet 5 from the figures noted in api/chat.js. Cache writes
-// cost 1.25x the input price and cache reads 0.1x (5-minute ephemeral cache).
+// Per-million-token prices (USD). Cache writes cost 1.25x the input price.
+// haiku55 uses the rate for prompts up to 100K tokens; longer ones cost 5x.
 export const PRICES = {
-    haiku:  { input: 1, output: 5 },
-    sonnet: { input: 2, output: 10 }
+    haiku55:  { input: 0.1, output: 0.5, cacheRead: 0.01 },
+    sonnet55: { input: 2,   output: 10,  cacheRead: 0.1 },
+    haiku:    { input: 1,   output: 5,   cacheRead: 0.1 },
+    sonnet:   { input: 2,   output: 10,  cacheRead: 0.2 }
 };
 
 export function costOf(totals, family) {
@@ -108,7 +111,7 @@ export function costOf(totals, family) {
     return (
         (totals.input       * p.input +
          totals.cache_write * p.input * 1.25 +
-         totals.cache_read  * p.input * 0.1 +
+         totals.cache_read  * p.cacheRead +
          totals.output      * p.output) / 1_000_000
     );
 }

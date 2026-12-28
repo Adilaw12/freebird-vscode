@@ -17,15 +17,24 @@ const ANTHROPIC_URL     = 'https://api.anthropic.com/v1/messages';
 // alternates; add a second entry here only once it's a confirmed, real model
 // id, not a placeholder.
 export const ANTHROPIC_MODEL_CANDIDATES = [
-    'claude-haiku-4-5-20251001'
+    'claude-haiku-5-5'
 ];
 
 // Pro "premium" Agent-mode requests (metered monthly — see api/chat.js).
-// Sonnet 5 rejects `temperature` and thinks by default, so callers must build
+// Sonnet thinks by default and takes an effort level, so callers must build
 // a separate request body rather than reuse the Haiku one.
 export const SONNET_MODEL_CANDIDATES = [
-    'claude-sonnet-5'
+    'claude-sonnet-5-5'
 ];
+
+// Haiku 5.5 rejects `temperature`, thinks unless told not to, and counts about
+// 30% more tokens than Haiku 4.5 for the same text, so output caps grow to match.
+export function haikuSettings(maxTokens) {
+    return {
+        max_tokens: maxTokens && Math.ceil(maxTokens * 1.3),
+        thinking: { type: 'disabled' }
+    };
+}
 
 /**
  * Tries each candidate model in order until one returns an ok response.

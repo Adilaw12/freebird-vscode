@@ -62,6 +62,44 @@ const FUNNEL_EVENTS = new Set([
     'agent_trial_exhausted_shown'
 ]);
 
+// Steps reported by the upgrade page on ten-labs.com.au. It sends one event per
+// request as text/plain (so sendBeacon needs no CORS preflight). Stored with a
+// web_ prefix so they never mix with the extension's own events.
+const WEB_EVENTS = new Set([
+    'page_view', 'upgrade_click', 'checkout_started',
+    'checkout_payment_failed', 'checkout_error', 'checkout_completed'
+]);
+const WEB_ORIGINS = new Set(['https://ten-labs.com.au', 'https://www.ten-labs.com.au']);
+const WEB_PLANS = new Set(['pro', 'pro-annual', 'templates', 'team']);
+
+async function countWebEvent(req, res) {
+    let body;
+    try { body = JSON.parse(req.body); } catch { body = null; }
+    if (!WEB_ORIGINS.has(req.headers.origin) || !WEB_EVENTS.has(body?.event)) {
+        return res.status(400).json({ error: 'Unknown event' });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const name = `web_${body.event}`;
+    const country = String(req.headers['x-vercel-ip-country'] || '??').slice(0, 4);
+    const plan = WEB_PLANS.has(body.plan) ? body.plan : 'unknown';
+    try {
+        const pipeline = redis.pipeline();
+        const counters = [
+            [`telemetry:daily:${today}`, name],
+            [`telemetry:eventDetails:${today}`, `${name}:${plan}`],
+            [`telemetry:countryFunnel:${today}`, `${country}:${name}`]
+        ];
+        for (const [key, field] of counters) {
+            pipeline.hincrby(key, field, 1);
+            pipeline.expire(key, 90 * 24 * 60 * 60);
+        }
+        await pipeline.exec();
+    } catch (err) {
+        console.error('Web funnel error:', err);
+    }
+    return res.status(200).json({ ok: true });
+}
+
 export default async function handler(req, res) {
     // No CORS restriction — extension calls don't send Origin
     res.setHeader('Access-Control-Allow-Origin', '');
@@ -69,6 +107,8 @@ export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+    if (typeof req.body === 'string') return countWebEvent(req, res);
 
     const { events, meta } = req.body ?? {};
 
