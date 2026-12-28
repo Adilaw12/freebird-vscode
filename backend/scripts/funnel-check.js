@@ -25,13 +25,18 @@ async function main() {
       country,
       clicked: ev.upgrade_clicked || 0,
       subscribed: ev.pro_subscribed || 0,
+      viewed: ev.web_page_view || 0,
+      pressed: ev.web_upgrade_click || 0,
+      opened: ev.web_checkout_started || 0,
+      paid: ev.web_checkout_completed || 0,
     }))
-    .filter((r) => r.clicked > 0 || r.subscribed > 0)
+    .filter((r) => r.clicked > 0 || r.subscribed > 0 || r.viewed > 0)
     .sort((a, b) => b.clicked - a.clicked);
 
-  console.log('country  clicked  subscribed  (last 14 days)');
+  console.log('country  clicked  viewed  pressed  opened  paid  subscribed  (last 14 days)');
   for (const r of rows) {
-    console.log(`${r.country.padEnd(8)} ${String(r.clicked).padEnd(8)} ${r.subscribed}`);
+    const cols = [r.clicked, r.viewed, r.pressed, r.opened, r.paid].map((n, i) => String(n).padEnd([8, 7, 8, 7, 5][i]));
+    console.log(`${r.country.padEnd(8)} ${cols.join(' ')} ${r.subscribed}`);
   }
   const totalClicked = rows.reduce((s, r) => s + r.clicked, 0);
   const totalSubscribed = rows.reduce((s, r) => s + r.subscribed, 0);

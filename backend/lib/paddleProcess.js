@@ -16,6 +16,27 @@ import { applySubscriptionEvent, deriveLicense, planForPriceId, pricesFromEnv } 
 
 const TEAM_SEATS = 5;
 
+// The country price (US$6 a month or US$60 a year, set in Paddle for NG, KE and EG) comes with fewer
+// Sonnet steps than the full-price plan's 100.
+export const REGIONAL_PREMIUM_LIMIT = 50;
+
+// Recognised by what was actually charged, never by anything the client sends.
+// 600 / 6000 is the price with tax included; the upper bound allows for tax added on top.
+const REGIONAL_TOTALS = { monthly: [600, 700], annual: [6000, 7000] };
+function isRegionalSale(type, data, planInfo) {
+    if (type !== 'transaction.completed') return false;
+    if (planInfo?.plan !== 'pro' || data.currency_code !== 'USD') return false;
+    const [min, max] = REGIONAL_TOTALS[planInfo.cycle] ?? [];
+    const total = Number(data.details?.totals?.total);
+    return total >= min && total <= max;
+}
+
+// A limit set by hand is kept; a gift licence's limit gives way to a paid one.
+function withRegionalLimit(license, regional) {
+    if (!regional || (license.premiumLimit && !license.gift)) return license;
+    return { ...license, premiumLimit: REGIONAL_PREMIUM_LIMIT };
+}
+
 function firstPriceId(data) {
     const item = data?.items?.[0];
     return item?.price?.id ?? item?.price_id ?? null;
@@ -90,7 +111,13 @@ export async function processPaddleEvent(event, deps) {
             ? { update: data.management_urls.update_payment_method ?? null, cancel: data.management_urls.cancel ?? null }
             : undefined
     });
-    if (!applied) return { outcome: 'stale_or_unknown', key };
+    const regional = isRegionalSale(type, data, planInfo);
+    if (!applied) {
+        // The transaction can arrive after a newer subscription event.
+        const limited = license.createdAt && withRegionalLimit(license, regional);
+        if (limited && limited !== license) await redis.set(`license:${key}`, limited);
+        return { outcome: 'stale_or_unknown', key };
+    }
 
     const derived = deriveLicense(subs);
     const previousStatus = license.status;
@@ -105,7 +132,7 @@ export async function processPaddleEvent(event, deps) {
 
     const stamp = now();
     const updated = {
-        ...license,
+        ...withRegionalLimit(license, regional),
         email,
         paddleCustomerId: customerId,
         paddleSubscriptions: subs,
