@@ -1,5 +1,11 @@
 # Changelog
 
+## \[Unreleased]
+
+### Changed
+
+* **Ollama now stays local.** If Ollama is unreachable, Freebird no longer sends the request to the cloud. Turn on `freebird.ollama.cloudFallback` to restore that.
+
 ## \[0.15.9]
 
 ### Fixed
