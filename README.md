@@ -67,7 +67,7 @@ Run **Freebird: Use Prompt Template** and pick one:
 - Prompt templates: 3 free, 35 more with Pro or as a separate subscription. All unlocked for your first 7 days
 - Tab completion: on by default with Ollama or your own key. On Freebird Cloud it is off by default while we make it faster (100 a day Free, 200 Pro)
 
-![Architecture diagram Freebird produced from its own source code](media/Mermaid%20diagram_.jpeg)
+![An architecture diagram appearing in the Freebird chat](media/freebird-diagram.gif)
 
 ## Privacy
 
