@@ -87,3 +87,22 @@ export function scanToolBlocks(text: string): ToolBlock[] {
     }
     return blocks;
 }
+
+/**
+ * True when a reply ends in what was clearly meant as a tool call, but not in a ```tool block: bare, or in a ```json
+ * fence, sometimes with broken JSON. Nothing runs such a call, so the run would just stop. The caller asks the model
+ * to send it again rather than running it, so an example or quoted text can never trigger a tool.
+ */
+export function hasUnrunToolCall(text: string, actions: readonly string[]): boolean {
+    let rest = '', from = 0;
+    for (const b of scanToolBlocks(text)) { rest += text.slice(from, b.start); from = b.end; }
+    rest += text.slice(from);
+    const call = new RegExp(`(?:^|\\n)[ \\t]*(?:\`\`\`(?:json)?[ \\t]*\\r?\\n\\s*)?\\(?\\{?\\s*"?action"\\s*:\\s*"(?:${actions.join('|')})"`, 'g');
+    let last: RegExpExecArray | null = null;
+    for (let m = call.exec(rest); m; m = call.exec(rest)) last = m;
+    if (!last) return false;
+    // Only at the end of the reply: a call followed by an explanation is an example.
+    const after = rest.slice(last.index + last[0].length);
+    const close = Math.max(after.lastIndexOf('}'), after.lastIndexOf(')'));
+    return after.slice(close + 1).replace(/```/g, '').trim().length === 0;
+}

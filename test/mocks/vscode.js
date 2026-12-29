@@ -28,7 +28,6 @@ function getConfiguration(section) {
 }
 
 module.exports = {
-    CancellationTokenSource: class { constructor() { this.token = {}; } cancel() {} dispose() {} },
     // Test-only helpers, not part of the real vscode API:
     __setMockConfig(cfg) { mockConfig = cfg; },
     __getCalls() { return calls; },
@@ -36,6 +35,11 @@ module.exports = {
 
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 
+    CancellationTokenSource: class {
+        constructor() { this.token = { isCancellationRequested: false }; }
+        cancel() { this.token.isCancellationRequested = true; }
+        dispose() {}
+    },
     workspace: {
         getConfiguration,
         workspaceFolders: undefined,

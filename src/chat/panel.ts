@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { getProvider, BYOK_BACKENDS } from '../ai';
+import { getProvider, BYOK_BACKENDS, ollamaCloudFallback } from '../ai';
 import { CloudProvider, getPremiumAllowance } from '../ai/cloud';
 import { OllamaProvider } from '../ai/ollama';
 import { GitService } from '../git/service';
@@ -940,6 +940,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
                 if (!ollamaAvailable) {
                     trackEvent('ollama_not_reachable');
+                    if (!ollamaCloudFallback()) {
+                        throw new Error('Ollama is not reachable, so nothing was sent to the cloud. Start Ollama and try again, or turn on the setting freebird.ollama.cloudFallback.');
+                    }
                     this.post({ type: 'ollama-fallback' });
                     cloudProvider = new CloudProvider(this.context, getMachineId());
                     await cloudProvider.stream(messages, chunk => {

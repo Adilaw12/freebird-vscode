@@ -15,6 +15,11 @@ export { CloudProvider };
 
 export const BYOK_BACKENDS = new Set(['anthropic', 'openai', 'deepseek', 'qwen', 'kimi', 'custom']);
 
+/** Off by default: choosing Ollama must not send code to the cloud unasked. */
+export function ollamaCloudFallback(): boolean {
+    return vscode.workspace.getConfiguration('freebird').get<boolean>('ollama.cloudFallback', false) === true;
+}
+
 /**
  * Returns the appropriate AI provider based on user config.
  *
@@ -30,9 +35,9 @@ export const BYOK_BACKENDS = new Set(['anthropic', 'openai', 'deepseek', 'qwen',
  *     unlimited cloud edits and the full agent mode.)
  *
  * ollama (explicit):
- *   → Return a FallbackProvider: tries Ollama first, falls back to Cloud
- *     if Ollama is unreachable. Shows a one-time notification on fallback.
- *     Ollama is always free.
+ *   → Return OllamaProvider only, so code never leaves the machine. If the
+ *     user turns on freebird.ollama.cloudFallback, return a FallbackProvider
+ *     that uses Cloud when Ollama is unreachable. Ollama is always free.
  *
  * default (new installs / no config):
  *   → Return CloudProvider directly. No Ollama dependency on first run.
@@ -55,7 +60,8 @@ export function getProvider(context: vscode.ExtensionContext, sessionId: string)
 
     switch (backend) {
         case 'ollama':
-            // Explicit Ollama: try it, fall back to cloud on failure
+            // Explicit Ollama: stays local unless the user opted into fallback
+            if (!ollamaCloudFallback()) return new OllamaProvider();
             return new FallbackProvider(
                 new OllamaProvider(),
                 new CloudProvider(context, sessionId),

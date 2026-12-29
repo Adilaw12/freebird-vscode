@@ -469,7 +469,7 @@ export async function executeToolCall(
     context: vscode.ExtensionContext,
     sessionId: string,
     turnId: string,
-    /** The Stop button: ends a running command at once. */
+    /** The Stop button: ends a running command or file listing at once. */
     signal?: AbortSignal
 ): Promise<ToolResult> {
     try {

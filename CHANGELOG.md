@@ -1,5 +1,22 @@
 # Changelog
 
+## \[0.16.1] — 2026-12-28
+
+- File and code searches can no longer hang the agent.
+
+## \[0.16.0] — 2026-12-28
+
+### Changed
+
+* **Ollama now stays local.** If Ollama is unreachable, Freebird no longer sends the request to the cloud. Turn on `freebird.ollama.cloudFallback` to restore that.
+
+## \[0.15.9]
+
+### Fixed
+
+* **A tool call written the wrong way no longer ends the run silently.** The agent is asked once to send it again.
+* **Listing files can be stopped**, and gives up after 30 seconds instead of waiting indefinitely.
+
 ## \[0.15.8] — 2026-12-26
 
 ### Fixed
