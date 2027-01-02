@@ -35,6 +35,17 @@ export default async function handler(req, res) {
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
+    // New trials are paused: a script could claim one with an invented email and machine ID.
+    // Set TRIALS_OPEN=on to reopen them, once addresses are verified. Existing trials and
+    // paid licences are not affected.
+    if (process.env.TRIALS_OPEN !== 'on') {
+        await countRefusal('trial_refused_paused');
+        return res.status(503).json({
+            error: 'New 7-day trials are paused for now. Your free daily use still works.',
+            code: 'TRIALS_PAUSED'
+        });
+    }
+
     const { machineId, email: rawEmail } = req.body ?? {};
 
     if (!machineId || typeof machineId !== 'string' || !machineId.trim()) {
