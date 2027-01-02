@@ -60,8 +60,11 @@ check('nothing Sonnet 5.6 rejects is sent', !('temperature' in asked[0]) && !('t
 check('cost is recorded under 5.6', usage['paid:chat:sonnet-5-6:requests'] === 1 && usage['paid:chat:sonnet-5-6:cache_read'] === 90);
 await ask({ 'claude-sonnet-5-6': say('ok') }, { effort: 'medium' });
 check('the first step, which thinks harder, is not cached', marked(asked[0]) === 0);
-await ask({ 'claude-haiku-4-5-20251001': say('ok') }, { premium: false });
-check('Haiku requests are unchanged', models() === 'claude-haiku-4-5-20251001' && marked(asked[0]) === 0);
+await ask({ 'claude-haiku-5-5': say('ok') }, { premium: false });
+check('non-premium steps use Haiku 5.5', models() === 'claude-haiku-5-5' && marked(asked[0]) === 1);
+check('with nothing Haiku 5.5 rejects, and low effort', !('temperature' in asked[0]) && !('thinking' in asked[0]) && asked[0].output_config.effort === 'low' && asked[0].max_tokens > 2048);
+let h = await ask({ 'claude-haiku-5-5': refuse(), 'claude-haiku-4-5-20251001': say('fine') }, { premium: false });
+check('a Haiku 5.5 refusal is answered by Haiku 4.5, in the shape it accepts', h === 'fine\u0004' && models() === 'claude-haiku-5-5,claude-haiku-4-5-20251001' && !('output_config' in asked[1]));
 
 t = await ask({ 'claude-sonnet-5-6': refuse(), 'claude-sonnet-5': say('done') });
 check('a refusal is answered by Sonnet 5 instead', t === 'done\u0004' && models() === 'claude-sonnet-5-6,claude-sonnet-5');

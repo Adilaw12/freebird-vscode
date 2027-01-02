@@ -15,7 +15,7 @@ import { isLicenseActive, hasTemplateLibraryAccess, FREE_TEMPLATE_IDS } from '..
 import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
 import { templateHaikuDailyLimit } from '../lib/templateWelcome.js';
 import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/geminiModel.js';
-import { fetchAnthropicWithFallback, anthropicConfigured } from '../lib/anthropicModel.js';
+import { fetchAnthropicWithFallback, anthropicConfigured, haikuBody } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { createLineSplitter } from '../lib/sseLines.js';
 
@@ -233,16 +233,14 @@ export default async function handler(req, res) {
         })
     };
 
-    const anthropicBody = {
-        max_tokens:  maxTokens,
-        temperature: 0.2,
-        stream:      true,
-        messages:    anthropicMessages,
-        // Same caching rationale as chat.js — see that file for the full note.
-        ...(systemParts.length > 0 && {
-            system: [{ type: 'text', text: systemParts.join('\n\n'), cache_control: { type: 'ephemeral' } }]
-        })
-    };
+    const anthropicBody = haikuBody({
+        maxTokens,
+        messages: anthropicMessages,
+        // Same caching rationale as chat.js.
+        system: systemParts.length > 0
+            ? [{ type: 'text', text: systemParts.join('\n\n'), cache_control: { type: 'ephemeral' } }]
+            : undefined
+    });
 
     // ── Stream response ──────────────────────────────────────────────────────
     try {

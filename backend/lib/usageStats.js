@@ -60,7 +60,9 @@ export function modelFamily(modelUsed) {
 
 /** Like modelFamily, but keeps models apart when their prices differ. Used for cost records only. */
 export function priceFamily(modelUsed) {
-    return String(modelUsed || '').toLowerCase().includes('sonnet-5-6') ? 'sonnet-5-6' : modelFamily(modelUsed);
+    const m = String(modelUsed || '').toLowerCase();
+    if (m.includes('haiku-5-5')) return 'haiku-5-5';
+    return m.includes('sonnet-5-6') ? 'sonnet-5-6' : modelFamily(modelUsed);
 }
 
 export function usageKey(date) {
@@ -105,6 +107,8 @@ export async function recordUsage(redis, date, snapshot, dims, ttlSeconds = 90 *
 // except Sonnet 5.6, whose cache reads are 0.05x (pricing page, 2026-12-28).
 export const PRICES = {
     haiku:  { input: 1, output: 5 },
+    // Prompts up to 100k tokens. Longer ones cost 5x, which daily totals can't tell apart (pricing page, 2027-01-02).
+    'haiku-5-5': { input: 0.1, output: 0.5 },
     sonnet: { input: 2, output: 10 },
     'sonnet-5-6': { input: 2, output: 10, cacheRead: 0.05 }
 };

@@ -1,4 +1,5 @@
 import { isDesignConversation } from '../architecture/intent';
+import { needsSonnet, changesThings } from './modelRoute';
 import * as vscode from 'vscode';
 import { Message, AIProvider, RichMessage, ToolResultEntry } from '../ai/provider';
 import { parseToolCalls, executeToolCall, getWorkspaceTree, stripToolBlocks, nativeToToolCall,
@@ -65,6 +66,8 @@ export interface AgentRunOptions {
     sessionId: string;
     onEvent: (event: AgentEvent) => void;
     onApprovalNeeded: (id: string, description: string, preview: string) => Promise<boolean>;
+    /** The user asked for Sonnet with /agent. */
+    preferSonnet?: boolean;
     /** Free-tier Agent-mode trial run: tells CloudProvider to bill the capped trial budget. */
     agentTrial?: boolean;
     /** Overrides MAX_ITERATIONS — free trial runs are capped lower to bound cost. */
@@ -360,6 +363,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
     let truncatedRetries = 0;
     let askedToResend = false;
     const audit = new RunAudit();
+    let useSonnet = opts.preferSonnet === true || needsSonnet(userMessage, history.slice(-6).some(m => m.fromTool));
     const say = (message: string) => {
         onEvent({ type: 'iteration-start' });
         onEvent({ type: 'text-chunk', text: message });
@@ -378,14 +382,14 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
         onEvent({ type: 'iteration-start' });
         onEvent({ type: 'status', text: i === 0 ? 'Sending your request to the model…' : 'Reading the result and deciding the next step…' });
 
-        // premium: lets Freebird Cloud serve this from the Pro Sonnet allowance;
+        // premium: lets Freebird Cloud serve this from the Pro Sonnet allowance (see modelRoute.ts);
         // other providers ignore it.
         const onChunk = (chunk: string) => { rawText += chunk; onEvent({ type: 'text-chunk', text: chunk }); };
         try {
             try {
                 await withOneRetry(opts, () => {
                     rawText = '';
-                    return provider.stream(messages, onChunk, { premium: true, agentTrial: opts.agentTrial, effort: stepEffort, signal: opts.signal });
+                    return provider.stream(messages, onChunk, { premium: useSonnet, agentTrial: opts.agentTrial, effort: stepEffort, signal: opts.signal });
                 });
             } catch (err: any) {
                 // The Pro model can spend its whole budget planning and write nothing. Rather than end the
@@ -480,6 +484,7 @@ async function runTextParsedLoop(opts: AgentRunOptions, turnId: string): Promise
             onEvent({ type: 'tool-start', id, tool });
             const result = await executeToolCall(tool, git, onApprovalNeeded, context, sessionId, turnId, opts.signal);
             audit.record(tool, result);
+            if (!result.success || changesThings(tool.action)) { useSonnet = true; }
             onEvent({ type: 'tool-result', id, tool, success: result.success, output: result.output, image: result.image, failure: result.failure });
             toolResultParts.push(
                 `Result of ${tool.action}:\n` +

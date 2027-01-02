@@ -636,8 +636,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 helpLines.push(
                     '**Pro plan (Freebird Cloud):**',
                     premium
-                        ? `${premium.remaining}/${premium.limit} premium Agent-mode requests left this month on Claude Sonnet — after that, Agent mode continues on Claude Haiku.`
-                        : 'Agent mode uses your monthly Claude Sonnet allowance first, then continues on Claude Haiku.',
+                        ? `${premium.remaining}/${premium.limit} Claude Sonnet steps left this month. Building and file changes use them; questions run on Claude Haiku. Start a message with /agent to ask for Sonnet.`
+                        : 'Building and file changes use your monthly Claude Sonnet allowance; questions run on Claude Haiku. Start a message with /agent to ask for Sonnet.',
                     ''
                 );
             }
@@ -687,7 +687,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             }
             recordEditUsed(this.context);
             this.toolCallsThisRound = 0;
-            await this.runProChat(requestText, mentionContext);
+            await this.runProChat(requestText, mentionContext, undefined, explicitAgent);
             // "Refactor" for the usage-analytics display is defined as an
             // Agent-mode turn that made at least one tool call — distinguishes
             // real multi-step work from a plain one-shot chat reply.
@@ -762,7 +762,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     // ── Pro: full agentic loop ────────────────────────────────────────────────
 
-    private async runProChat(text: string, mentionContext: string, trial?: { byok: boolean }) {
+    private async runProChat(text: string, mentionContext: string, trial?: { byok: boolean }, preferSonnet = false) {
         // The agent loop adds the open file itself, for this turn only. Adding it here too sent it twice and left an
         // outdated copy of the file in the history after every message.
         const fullText = mentionContext ? `${mentionContext}\n\n${text}` : text;
@@ -781,6 +781,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
                 git: this.git,
                 context: this.context,
                 sessionId: getMachineId(),
+                preferSonnet,
                 // Free trial runs bill the capped server-side trial budget (cloud
                 // only — BYOK runs are on the user's own key) and stop earlier.
                 ...(trial && { agentTrial: !trial.byok, maxIterations: AGENT_TRIAL_MAX_ITERATIONS }),

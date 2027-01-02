@@ -12,3 +12,4 @@ backend/node_modules/
 
 # Floor-plan eval output (eval/floorplan/run.js)
 eval/floorplan/results/
+haiku-compare.md
