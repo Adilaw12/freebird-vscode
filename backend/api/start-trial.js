@@ -11,12 +11,22 @@
 import { Redis } from '@upstash/redis';
 import { generateKey } from '../lib/keygen.js';
 import { maskKey } from '../lib/maskKey.js';
+import { hasUsedFreeRuns } from '../lib/trialEligibility.js';
 
 // Same shape the extension checks (see isValidEmail in src/license/validator.ts).
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 import { TRIAL_DAYS } from '../lib/license.js';
 
 const redis = Redis.fromEnv();
+
+// Why a trial did not start, counted by day: the extension reports only that it failed.
+async function countRefusal(name) {
+    try {
+        const key = `telemetry:daily:${new Date().toISOString().slice(0, 10)}`;
+        await redis.hincrby(key, name, 1);
+        await redis.expire(key, 90 * 24 * 60 * 60);
+    } catch { /* counting must never change the reply */ }
+}
 
 export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -38,21 +48,37 @@ export default async function handler(req, res) {
         ? rawEmail.trim().toLowerCase()
         : null;
     if (!email) {
-        return res.status(400).json({ error: 'Enter a valid email address to start the trial.', code: 'EMAIL_REQUIRED' });
+        await countRefusal('trial_refused_email');
+        // Versions that send no address at all have no box to type one into.
+        const error = rawEmail === undefined
+            ? 'Update Freebird to the latest version to start a trial.'
+            : 'Enter a valid email address to start the trial.';
+        return res.status(400).json({ error, code: 'EMAIL_REQUIRED' });
     }
 
     const trialMarkerKey = `trial:machine:${safeMachineId}`;
 
     let existing;
+    let usedFreeRuns = false;
     try {
         existing = await redis.get(trialMarkerKey);
+        if (!existing) usedFreeRuns = await hasUsedFreeRuns(redis, safeMachineId);
     } catch (err) {
         console.error('Redis error checking trial eligibility:', err);
+        await countRefusal('trial_error_check');
         return res.status(500).json({ error: 'Could not check trial eligibility. Please try again.' });
     }
 
     if (existing) {
         return res.status(409).json({ error: 'Free trial already used on this device.', code: 'TRIAL_USED' });
+    }
+
+    if (!usedFreeRuns) {
+        await countRefusal('trial_refused_free_runs_left');
+        return res.status(403).json({
+            error: 'The 7-day trial opens after your free Agent-mode runs. Switch to Agent mode and try them first. If you have just finished your last one, try again in a minute.',
+            code: 'FREE_RUNS_LEFT'
+        });
     }
 
     const key = generateKey('FBT');
@@ -101,6 +127,7 @@ export default async function handler(req, res) {
         }
     } catch (err) {
         console.error('Redis error creating trial license:', err);
+        await countRefusal('trial_error_create');
         return res.status(500).json({ error: 'Could not create trial. Please try again.' });
     }
 
