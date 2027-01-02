@@ -344,6 +344,10 @@ function explainCompletionFailure(
 ): { message: string; action?: { label: string; command: string } } {
     const reason = errorReason(err);
     const setKey = { label: 'Set API Key', command: 'freebird.setApiKey' };
+    // Ollama needs no key, and its own messages already say what to do.
+    if (backend === 'ollama') {
+        return { message: `tab completion unavailable — ${err?.message ?? String(err)}` };
+    }
     if (reason === 'NO_KEY') {
         return { message: `tab completion needs an API key for ${backend}. Add one to keep suggestions on.`, action: setKey };
     }

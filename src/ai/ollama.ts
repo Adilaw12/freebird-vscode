@@ -73,7 +73,9 @@ export class OllamaProvider implements AIProvider, FIMProvider {
     }
 
     async fillInMiddle(prefix: string, suffix: string, opts?: CompletionOptions): Promise<string> {
-        const response = await fetch(`${this.url}/api/generate`, {
+        let response: Response;
+        try {
+            response = await fetch(`${this.url}/api/generate`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -88,10 +90,27 @@ export class OllamaProvider implements AIProvider, FIMProvider {
                 }
             }),
             signal: opts?.signal
-        });
+            });
+        } catch (err: any) {
+            if (opts?.signal?.aborted) throw err;
+            const e = new Error(`Ollama isn't reachable at ${this.url}. Start it with \`ollama serve\`, or switch backend via "Freebird: Configure AI Backend".`) as any;
+            e.code = 'OLLAMA_UNREACHABLE';
+            throw e;
+        }
 
         if (!response.ok) {
-            throw new Error(`Ollama FIM error: ${response.statusText}`);
+            const detail = await response.text().catch(() => '');
+            // Many chat models have no fill-in-the-middle template. Ask them the same thing as a chat message.
+            if (response.status === 400 && /does not support (insert|suffix)/i.test(detail)) {
+                return this.complete(
+                    [{ role: 'user', content: opts?.fallbackPrompt ?? `${prefix}<CURSOR>${suffix}` }], opts
+                );
+            }
+            const e = new Error(response.status === 404
+                ? `the Ollama model "${this.model}" isn't installed. Run: ollama pull ${this.model}`
+                : `Ollama returned ${response.status}. Check that Ollama is up to date and the model "${this.model}" works.`) as any;
+            e.status = response.status;
+            throw e;
         }
 
         const data = await response.json() as { response?: string };
