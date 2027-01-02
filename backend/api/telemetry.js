@@ -1,4 +1,5 @@
 import { Redis } from '@upstash/redis';
+import { recordTrialSignals } from '../lib/trialEligibility.js';
 
 const redis = Redis.fromEnv();
 
@@ -193,6 +194,7 @@ export default async function handler(req, res) {
             const machinesKey = `telemetry:machines:${today}`;
             const added = await redis.sadd(machinesKey, String(machineId).slice(0, 48));
             pipeline.expire(machinesKey, 90 * 24 * 60 * 60);
+            recordTrialSignals(pipeline, machineId, events);
             if (added) pipeline.hincrby(dailyKey, '_unique_machines', 1);
         }
 

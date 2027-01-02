@@ -21,7 +21,9 @@ check('the check itself catches the old line', LEAK.test('console.log(`trial sta
 
 // A real trial, with the logs captured.
 Object.assign(process.env, { UPSTASH_REDIS_REST_URL: 'https://fake.upstash.io', UPSTASH_REDIS_REST_TOKEN: 't' });
-globalThis.fetch = async (u, o) => { const b = JSON.parse(o.body); return new Response(JSON.stringify(Array.isArray(b[0]) ? b.map(() => ({ result: null })) : { result: null })); };
+// This device has used its free Agent runs, so the trial is open to it.
+const reply = c => ({ result: String(c[1]).startsWith('trial:eligible:') ? '1' : null });
+globalThis.fetch = async (u, o) => { const b = JSON.parse(o.body); return new Response(JSON.stringify(Array.isArray(b[0]) ? b.map(reply) : reply(b))); };
 const { default: handler } = await import('../api/start-trial.js');
 const logged = [], log = console.log; let body, status = 200;
 console.log = (...a) => logged.push(a.join(' '));
