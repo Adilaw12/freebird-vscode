@@ -2,12 +2,9 @@
 // trial (unmetered) requests, mirroring geminiModel.js's fallback-chain
 // pattern and NOTE comment style.
 //
-// Introduced when Pro/unmetered traffic moved off Gemini 3.6 Flash to Claude
-// Haiku 4.5 — confirmed cheaper ($0.80/M input, $4.00/M output vs Gemini 3.6
-// Flash's $1.50/M input, $7.50/M output) and noticeably better coding output.
-// Free tier stays on Gemini (see geminiModel.js) — this file only ever serves
-// unmetered requests, and callers should fall back to Gemini if every
-// candidate here fails rather than hard-failing a paying user's request.
+// Haiku 5.5 serves paid requests that don't need Sonnet. Free tier stays on
+// Gemini (see geminiModel.js). Callers fall back to Gemini if every candidate
+// here fails rather than hard-failing a paying user's request.
 
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -17,8 +14,35 @@ const ANTHROPIC_URL     = 'https://api.anthropic.com/v1/messages';
 // alternates; add a second entry here only once it's a confirmed, real model
 // id, not a placeholder.
 export const ANTHROPIC_MODEL_CANDIDATES = [
-    'claude-haiku-4-5-20251001'
+    'claude-haiku-5-5'
 ];
+
+// Haiku 5.5 has safety classifiers that can decline a request. Haiku 4.5 is asked instead.
+export const HAIKU_AFTER_REFUSAL = ['claude-haiku-4-5-20251001'];
+
+// Haiku 5.5 thinks by default and thinking counts against max_tokens, so leave room for it on top
+// of what the caller asked for.
+export const HAIKU_THINKING_HEADROOM = 4000;
+
+/**
+ * Request body for Haiku 5.5. It rejects `temperature`; effort controls how long it thinks.
+ * `wantedMore` is true for work that asked for Sonnet and did not get it.
+ */
+export function haikuBody({ maxTokens, messages, system, wantedMore = false }) {
+    return {
+        max_tokens: (Number(maxTokens) || 2048) + HAIKU_THINKING_HEADROOM,
+        stream: true,
+        output_config: { effort: wantedMore ? 'medium' : 'low' },
+        messages,
+        ...(system && { system })
+    };
+}
+
+/** The same request in the shape Haiku 4.5 accepts. */
+export function asHaiku45(body) {
+    const { output_config, ...rest } = body;
+    return rest;
+}
 
 // Pro "premium" Agent-mode requests (metered monthly — see api/chat.js).
 // Sonnet rejects `temperature` and always thinks, so callers must build a

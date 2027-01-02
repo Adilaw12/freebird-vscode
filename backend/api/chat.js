@@ -1,6 +1,6 @@
 // api/chat.js  —  Freebird cloud AI endpoint
 // Free tier proxies to Gemini (see geminiModel.js); Pro/Enterprise/trial
-// (unmetered) traffic proxies to Claude Haiku 4.5 (see anthropicModel.js),
+// (unmetered) traffic proxies to Claude Haiku 5.5 (see anthropicModel.js),
 // falling back to Gemini if Anthropic is unreachable. Called by CloudProvider
 // in the VS Code extension.
 //
@@ -24,7 +24,7 @@ import { TEMPLATE_CATALOG } from '../lib/templateCatalog.js';
 import { templateHaikuDailyLimit } from '../lib/templateWelcome.js';
 import { fetchGeminiWithFallback, PRO_GEMINI_MODEL_CANDIDATES } from '../lib/geminiModel.js';
 import { geminiChunkText, GEMINI_THINKING_HEADROOM } from '../lib/geminiText.js';
-import { fetchAnthropicWithFallback, anthropicConfigured, cacheConversation, SONNET_MODEL_CANDIDATES, SONNET_AFTER_REFUSAL, REFUSAL_STICKY_SECONDS } from '../lib/anthropicModel.js';
+import { fetchAnthropicWithFallback, anthropicConfigured, cacheConversation, haikuBody, asHaiku45, HAIKU_AFTER_REFUSAL, SONNET_MODEL_CANDIDATES, SONNET_AFTER_REFUSAL, REFUSAL_STICKY_SECONDS } from '../lib/anthropicModel.js';
 import { quotaKeysFor, reserveQuota, refundQuota, reserveSingleCounter } from '../lib/quota.js';
 import { textOnlyContent } from '../lib/messageContent.js';
 import { createLineSplitter } from '../lib/sseLines.js';
@@ -396,7 +396,7 @@ async function handleChat(req, res, early) {
     // NOTE: quota is only incremented AFTER a successful response so users
     // are never charged for failed requests.
     //
-    // Pro/Enterprise/trial (unmetered) traffic is routed to Claude Haiku 4.5 —
+    // Pro/Enterprise/trial (unmetered) traffic is routed to Claude Haiku 5.5 —
     // cheaper and higher quality for coding than Gemini 3.6 Flash. Free tier
     // stays on Gemini. Both request bodies are built unconditionally (cheap)
     // so Gemini is ready as an immediate fallback if Anthropic is unreachable
@@ -434,23 +434,15 @@ async function handleChat(req, res, early) {
         })
     };
 
-    const anthropicBody = {
-        max_tokens: maxTokens,
-        temperature: 0.2,
-        stream: true,
-        messages: anthropicMessages,
-        // Cached as one block: the whole system prompt (workspace tree, project
-        // memory, project rules, tool guidelines) is identical across every
-        // iteration of an Agent-mode turn and unchanged turn-to-turn within a
-        // session — exactly the case prompt caching exists for. Cache writes
-        // cost ~25% more than a normal read, but reads within the 5-minute TTL
-        // run ~90% cheaper, which is a clear win for anything beyond a single
-        // one-shot call. GA on the Anthropic API since Dec 2024 — no beta header
-        // needed for standard ephemeral caching.
-        ...(systemParts.length > 0 && {
-            system: [{ type: 'text', text: systemParts.join('\n\n'), cache_control: { type: 'ephemeral' } }]
-        })
-    };
+    // The system prompt is cached as one block: it is identical across the steps of an Agent-mode turn.
+    const anthropicBody = haikuBody({
+        maxTokens,
+        messages: isCompletion ? anthropicMessages : cacheConversation(anthropicMessages),
+        wantedMore: premium === true,
+        system: systemParts.length > 0
+            ? [{ type: 'text', text: systemParts.join('\n\n'), cache_control: { type: 'ephemeral' } }]
+            : undefined
+    });
 
     // OpenAI-compatible shape — system prompt is just another message in the
     // array (unlike Anthropic's separate top-level `system` field), placed first.
@@ -658,6 +650,17 @@ async function handleChat(req, res, early) {
                     sawMessageStop = false;
                     await readAnswer();
                 }
+            }
+            if (refused && priceFamily(modelUsed) === 'haiku-5-5' && !wroteText && !clientGone) {
+                const retry = await withConnectTimeout(30_000, signal => fetchAnthropicWithFallback(asHaiku45(anthropicBody), { signal }, HAIKU_AFTER_REFUSAL));
+                if (!retry.response.ok) throw new Error(`Haiku 4.5 returned ${retry.response.status} after a refusal`);
+                modelUsed = retry.modelUsed;
+                reader = retry.response.body.getReader();
+                splitter = createLineSplitter();
+                usageTracker = createUsageTracker();
+                usages.push({ tracker: usageTracker, model: modelUsed });
+                sawMessageStop = false;
+                await readAnswer();
             }
             // Anthropic always closes an answer with message_stop. Without it, the answer was cut off.
             if (provider === 'anthropic' && !sawMessageStop) providerFailed = true;

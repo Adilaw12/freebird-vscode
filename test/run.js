@@ -26,6 +26,7 @@ const suites = [
     require('./index-store.test.js'),
     require('./gemini-fallback.test.js'),
     require('./anthropic-fallback.test.js'),
+    require('./model-route.test.js'),
     require('./share-escape.test.js'),
     require('./quota-race.test.js'),
     require('./checkout-pricing.test.js'),

@@ -106,6 +106,8 @@ async function run() {
         check('Sonnet 5.6 cache reads cost $0.10 per million', Math.abs(cached56 - 0.1) < 1e-9);
         const written = costOf({ input: 0, cache_write: 1_000_000, cache_read: 0, output: 0 }, 'haiku');
         check('cache writes cost 1.25x normal input', Math.abs(written - 1.25) < 1e-9);
+        check('Haiku 5.5 is priced apart from 4.5', priceFamily('claude-haiku-5-5') === 'haiku-5-5' && priceFamily('claude-haiku-4-5-20251001') === 'haiku');
+        check('at $0.10 in / $0.50 out', Math.abs(costOf({ input: 1_000_000, cache_write: 0, cache_read: 0, output: 1_000_000 }, 'haiku-5-5') - 0.6) < 1e-9);
         check('an unknown model family has no price (reported as n/a, not $0)', costOf({ input: 1, cache_write: 0, cache_read: 0, output: 1 }, 'other') === null);
     }
 }
